@@ -41,6 +41,7 @@ import type {
   PreviewCommentStatus,
   PreviewCommentUpsertRequest,
   CloudflarePagesDeploySelection,
+  DisplayDevDeploySelection,
   CloudflarePagesZonesResponse,
   DeployConfigResponse,
   DeployProjectFileResponse,
@@ -78,9 +79,11 @@ import {
 
 export const DEFAULT_DEPLOY_PROVIDER_ID = 'vercel-self';
 export const CLOUDFLARE_PAGES_PROVIDER_ID = 'cloudflare-pages';
+export const DISPLAYDEV_PROVIDER_ID = 'displaydev-self';
 export const DEPLOY_PROVIDER_IDS = [
   DEFAULT_DEPLOY_PROVIDER_ID,
   CLOUDFLARE_PAGES_PROVIDER_ID,
+  DISPLAYDEV_PROVIDER_ID,
 ] as const;
 
 export type WebDeployProviderId = (typeof DEPLOY_PROVIDER_IDS)[number];
@@ -90,6 +93,7 @@ export type WebUpdateDeployConfigRequest = UpdateDeployConfigRequest;
 export type WebDeploymentInfo = ProjectDeploymentsResponse['deployments'][number];
 export type WebDeployProjectFileResponse = DeployProjectFileResponse;
 export type WebCloudflarePagesDeploySelection = CloudflarePagesDeploySelection;
+export type WebDisplayDevDeploySelection = DisplayDevDeploySelection;
 export type WebCloudflarePagesZonesResponse = CloudflarePagesZonesResponse;
 
 export function isDeployProviderId(value: unknown): value is WebDeployProviderId {
@@ -1365,11 +1369,13 @@ export async function deployProjectFile(
   fileName: string,
   providerId: WebDeployProviderId = DEFAULT_DEPLOY_PROVIDER_ID,
   cloudflarePages?: WebCloudflarePagesDeploySelection,
+  displayDev?: WebDisplayDevDeploySelection,
 ): Promise<WebDeployProjectFileResponse> {
   const body = {
     fileName,
     providerId,
     ...(cloudflarePages ? { cloudflarePages } : {}),
+    ...(displayDev ? { displayDev } : {}),
   };
   const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/deploy`, {
     method: 'POST',
