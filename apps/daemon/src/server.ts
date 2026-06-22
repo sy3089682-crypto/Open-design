@@ -2724,6 +2724,21 @@ export function daemonAgentPayloadToPersistedAgentEvent(data) {
       ...(typeof data.durationMs === 'number' ? { durationMs: data.durationMs } : {}),
     };
   }
+  if (type === 'request_usage' && typeof data.requestId === 'string') {
+    const usage = data.usage && typeof data.usage === 'object' ? data.usage : {};
+    return {
+      kind: 'request_usage',
+      requestId: data.requestId,
+      ...(typeof usage.input_tokens === 'number' ? { inputTokens: usage.input_tokens } : {}),
+      ...(typeof usage.output_tokens === 'number' ? { outputTokens: usage.output_tokens } : {}),
+      ...(typeof usage.cache_creation_input_tokens === 'number'
+        ? { cacheCreationInputTokens: usage.cache_creation_input_tokens }
+        : {}),
+      ...(typeof usage.cache_read_input_tokens === 'number'
+        ? { cacheReadInputTokens: usage.cache_read_input_tokens }
+        : {}),
+    };
+  }
   if (type === 'fabricated_role_marker' && typeof data.marker === 'string') {
     return {
       kind: 'status',
