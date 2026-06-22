@@ -47,6 +47,7 @@ import {
   amrUserIdForRunAnalytics,
   hasExplicitRequestedModelForAnalytics,
   runtimeTypeForRunAnalytics,
+  scanRunEventsForPerRequestUsageAnalytics,
   scanRunEventsForUsageAnalytics,
   summarizeRunTimingAnalytics,
   type RunEventForAnalyticsObservability,
@@ -895,6 +896,7 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
           reqBody.model,
           userQueryTokens,
         );
+        const perRequestUsage = scanRunEventsForPerRequestUsageAnalytics(run.events);
         const analyticsCapturedAt = Date.now();
         const timingAnalytics = summarizeRunTimingAnalytics({
           runCreatedAt: run.createdAt,
@@ -1038,6 +1040,21 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
               : {}),
             cache_token_source: usageAnalytics.cache_token_source,
             token_count_source: usageAnalytics.token_count_source,
+            // Per-request token coverage (#4610): how many model requests in
+            // this run carry a per-request usage record (request_id + tokens),
+            // and whether their token sum reconciles with the run-level
+            // aggregate above. Lifts request-level cost/percentile analysis off
+            // the ~0.9% floor for claude_code.
+            request_usage_count: perRequestUsage.request_count,
+            ...(perRequestUsage.input_tokens_sum !== undefined
+              ? { request_usage_input_tokens_sum: perRequestUsage.input_tokens_sum }
+              : {}),
+            ...(perRequestUsage.output_tokens_sum !== undefined
+              ? { request_usage_output_tokens_sum: perRequestUsage.output_tokens_sum }
+              : {}),
+            ...(perRequestUsage.reconciles_aggregate !== null
+              ? { request_usage_reconciles_aggregate: perRequestUsage.reconciles_aggregate }
+              : {}),
           },
           insertId: `${runInsertId}-finish`,
         });
