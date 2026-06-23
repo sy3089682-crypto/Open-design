@@ -5671,17 +5671,38 @@ export async function startServer({
         // Phase 1 explicitly needs redactedContent for these aggregate prompts:
         // they are the quickest way to inspect the system context sent to the
         // model when diagnosing Langfuse traces.
-        { kind: 'daemonSystemPrompt', content: daemonSystemPrompt },
-        { kind: 'runtimeToolPrompt', content: runtimeToolPrompt },
+        //
+        // The stable block is gated by `includeStableInstructions` exactly like
+        // the composed bytes above (the resume/session-reuse token-skip path):
+        // on a resumed turn these sections are NOT resent, so the telemetry must
+        // omit them too — otherwise cacheablePrefix* would hash a stable prefix
+        // that never reached the model. Mirror the same gate here.
+        {
+          kind: 'daemonSystemPrompt',
+          content: includeStableInstructions ? daemonSystemPrompt : '',
+        },
+        {
+          kind: 'runtimeToolPrompt',
+          content: includeStableInstructions ? runtimeToolPrompt : '',
+        },
         { kind: 'clientSystemPrompt', content: clientStableSystemPrompt },
-        { kind: 'skillPrompt', content: promptTelemetryParts?.skillPrompt },
+        {
+          kind: 'skillPrompt',
+          content: includeStableInstructions
+            ? promptTelemetryParts?.skillPrompt
+            : '',
+        },
         {
           kind: 'designSystemPrompt',
-          content: promptTelemetryParts?.designSystemPrompt,
+          content: includeStableInstructions
+            ? promptTelemetryParts?.designSystemPrompt
+            : '',
         },
         {
           kind: 'pluginStagePrompt',
-          content: promptTelemetryParts?.pluginStagePrompt,
+          content: includeStableInstructions
+            ? promptTelemetryParts?.pluginStagePrompt
+            : '',
         },
         { kind: 'researchCommandContract', content: researchCommandContract },
         { kind: 'runContextPrompt', content: runContextPrompt },
