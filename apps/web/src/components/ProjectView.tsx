@@ -106,6 +106,7 @@ import { randomUUID } from '../utils/uuid';
 import { DEFAULT_NOTIFICATIONS } from '../state/config';
 import type { TodoItem } from '../runtime/todos';
 import { appendErrorStatusEvent } from '../runtime/chat-events';
+import type { ErrorStatusClassification } from '../runtime/chat-events';
 import { RESUME_CONTINUE_PROMPT } from '../runtime/resume';
 import {
   buildDesignSystemPackageAuditRepairPrompt,
@@ -2467,12 +2468,38 @@ export function ProjectView({
   // `code` is the structured API error code (e.g. AGENT_AUTH_REQUIRED); it
   // rides along on the error status event so AssistantMessage can render the
   // hosted-AMR nudge for model/auth/quota failures on non-AMR agents.
+  // The daemon stamps its canonical failure classification (#3408 §5) onto the
+  // SSE error; daemonSseError() forwards it onto the Error object as
+  // failureCategory/userAction. Pull it back into the snake_case event shape the
+  // error card reads.
+  const errorFailureClassification = (
+    err: unknown,
+  ): ErrorStatusClassification | undefined => {
+    const e = err as { failureCategory?: string; userAction?: string };
+    if (!e || (!e.failureCategory && !e.userAction)) return undefined;
+    // Daemon-origin values (already constrained to the classifier union); the
+    // Error object carries them as plain strings, so narrow back here.
+    return {
+      ...(e.failureCategory
+        ? { failure_category: e.failureCategory as ErrorStatusClassification['failure_category'] }
+        : {}),
+      ...(e.userAction
+        ? { user_action: e.userAction as ErrorStatusClassification['user_action'] }
+        : {}),
+    };
+  };
+
   const appendAssistantErrorEvent = useCallback(
-    (messageId: string, message: string, code?: string) => {
+    (
+      messageId: string,
+      message: string,
+      code?: string,
+      classification?: ErrorStatusClassification,
+    ) => {
       if (!message) return;
       updateMessageById(
         messageId,
-        (prev) => appendErrorStatusEvent(prev, message, code),
+        (prev) => appendErrorStatusEvent(prev, message, code, classification),
         true,
       );
     },
@@ -2997,6 +3024,7 @@ export function ProjectView({
             },
             onError: (err) => {
               const errorCode = (err as Error & { code?: string }).code;
+              const errorClassification = errorFailureClassification(err);
               const resumable = (err as Error & { resumable?: boolean }).resumable === true;
               // A superseded reattached run must not paint a global failure
               // banner or re-finalize its message over the replacement run.
@@ -3007,7 +3035,7 @@ export function ProjectView({
               unregisterTextBuffer();
               if (runMayFinalize) {
                 setError(err.message);
-                appendAssistantErrorEvent(message.id, err.message, errorCode);
+                appendAssistantErrorEvent(message.id, err.message, errorCode, errorClassification);
                 updateMessageById(
                   message.id,
                   (prev) => ({
@@ -4012,6 +4040,7 @@ export function ProjectView({
         onError: (err: Error) => {
           const endedAt = Date.now();
           const errorCode = (err as Error & { code?: string }).code;
+          const errorClassification = errorFailureClassification(err);
           const resumable = (err as Error & { resumable?: boolean }).resumable === true;
           // A run superseded by a "send now" interrupt can still surface a
           // late disconnect error (e.g. a canceled stream that lost its
@@ -4025,7 +4054,7 @@ export function ProjectView({
           cancelSendTextBuffer();
           if (runMayFinalize) {
             setError(err.message);
-            appendAssistantErrorEvent(assistantId, err.message, errorCode);
+            appendAssistantErrorEvent(assistantId, err.message, errorCode, errorClassification);
             updateAssistant((prev) => ({
               ...prev,
               endedAt,

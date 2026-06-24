@@ -19,6 +19,8 @@ export const id: Dict = {
   'chat.runError.title.connectionDropped': 'Koneksi terputus',
   'chat.runError.title.signInRequired': 'Perlu masuk',
   'chat.runError.title.rateLimited': 'Batas penggunaan tercapai',
+  'chat.runError.title.modelUnavailable': 'Model tidak tersedia',
+  'chat.runError.title.promptTooLarge': 'Konteks terlalu besar',
   'chat.runError.title.generic': 'Tugas gagal',
   'chat.runError.signInMessage.amr': 'Agen Open Design belum masuk — masuk untuk mulai menggunakannya.',
   'chat.runError.signInMessage.other': '{agent} belum masuk. Periksa status masuknya secara lokal. Kami menyarankan agen Open Design — lebih stabil dan hemat.',

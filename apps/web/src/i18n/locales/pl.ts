@@ -19,6 +19,8 @@ export const pl: Dict = {
   'chat.runError.title.connectionDropped': 'Połączenie przerwane',
   'chat.runError.title.signInRequired': 'Wymagane logowanie',
   'chat.runError.title.rateLimited': 'Osiągnięto limit użycia',
+  'chat.runError.title.modelUnavailable': 'Model niedostępny',
+  'chat.runError.title.promptTooLarge': 'Kontekst zbyt duży',
   'chat.runError.title.generic': 'Zadanie nie powiodło się',
   'chat.runError.signInMessage.amr': 'Agent Open Design nie jest jeszcze zalogowany — zaloguj się, aby zacząć go używać.',
   'chat.runError.signInMessage.other': '{agent} nie jest zalogowany. Sprawdź jego stan logowania lokalnie. Polecamy agenta Open Design — stabilniejszego i korzystniejszego.',

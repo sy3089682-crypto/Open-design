@@ -19,6 +19,8 @@ export const en: Dict = {
   'chat.runError.title.connectionDropped': 'Connection dropped',
   'chat.runError.title.signInRequired': 'Sign-in required',
   'chat.runError.title.rateLimited': 'Usage limit reached',
+  'chat.runError.title.modelUnavailable': 'Model unavailable',
+  'chat.runError.title.promptTooLarge': 'Context too large',
   'chat.runError.title.generic': 'Task failed',
   'chat.runError.signInMessage.amr': 'The Open Design agent isn\'t signed in yet — sign in to start using it.',
   'chat.runError.signInMessage.other': '{agent} isn\'t signed in. Check its sign-in status locally. We recommend the Open Design agent — steadier and better value.',

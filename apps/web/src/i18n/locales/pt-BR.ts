@@ -19,6 +19,8 @@ export const ptBR: Dict = {
   'chat.runError.title.connectionDropped': 'Conexão interrompida',
   'chat.runError.title.signInRequired': 'Login necessário',
   'chat.runError.title.rateLimited': 'Limite de uso atingido',
+  'chat.runError.title.modelUnavailable': 'Modelo indisponível',
+  'chat.runError.title.promptTooLarge': 'Contexto muito grande',
   'chat.runError.title.generic': 'A tarefa falhou',
   'chat.runError.signInMessage.amr': 'O agente Open Design ainda não fez login — faça login para começar a usá-lo.',
   'chat.runError.signInMessage.other': '{agent} não fez login. Verifique o status de login localmente. Recomendamos o agente Open Design — mais estável e econômico.',

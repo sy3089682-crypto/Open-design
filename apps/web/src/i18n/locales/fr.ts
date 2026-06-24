@@ -19,6 +19,8 @@ export const fr: Dict = {
   'chat.runError.title.connectionDropped': 'Connexion interrompue',
   'chat.runError.title.signInRequired': 'Connexion requise',
   'chat.runError.title.rateLimited': 'Limite d’utilisation atteinte',
+  'chat.runError.title.modelUnavailable': 'Modèle indisponible',
+  'chat.runError.title.promptTooLarge': 'Contexte trop volumineux',
   'chat.runError.title.generic': 'Échec de la tâche',
   'chat.runError.signInMessage.amr': 'L\'agent Open Design n\'est pas encore connecté — connectez-vous pour l\'utiliser.',
   'chat.runError.signInMessage.other': '{agent} n\'est pas connecté. Vérifiez son état de connexion en local. Nous recommandons l\'agent Open Design — plus stable et plus économique.',

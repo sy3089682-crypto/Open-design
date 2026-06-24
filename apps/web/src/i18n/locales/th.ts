@@ -19,6 +19,8 @@ export const th: Dict = {
   'chat.runError.title.connectionDropped': 'การเชื่อมต่อหลุด',
   'chat.runError.title.signInRequired': 'ต้องลงชื่อเข้าใช้',
   'chat.runError.title.rateLimited': 'ถึงขีดจำกัดการใช้งานแล้ว',
+  'chat.runError.title.modelUnavailable': 'ไม่สามารถใช้โมเดลได้',
+  'chat.runError.title.promptTooLarge': 'บริบทใหญ่เกินไป',
   'chat.runError.title.generic': 'งานล้มเหลว',
   'chat.runError.signInMessage.amr': 'เอเจนต์ Open Design ยังไม่ได้ลงชื่อเข้าใช้ — ลงชื่อเข้าใช้เพื่อเริ่มใช้งาน',
   'chat.runError.signInMessage.other': '{agent} ยังไม่ได้ลงชื่อเข้าใช้ โปรดตรวจสอบสถานะการลงชื่อเข้าใช้ในเครื่อง เราแนะนำเอเจนต์ Open Design ที่เสถียรและคุ้มค่ากว่า',

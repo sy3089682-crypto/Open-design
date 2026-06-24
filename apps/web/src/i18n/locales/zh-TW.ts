@@ -19,6 +19,8 @@ export const zhTW: Dict = {
   'chat.runError.title.connectionDropped': '連線中斷',
   'chat.runError.title.signInRequired': '需要登入',
   'chat.runError.title.rateLimited': '已達用量上限',
+  'chat.runError.title.modelUnavailable': '模型無法使用',
+  'chat.runError.title.promptTooLarge': '上下文過大',
   'chat.runError.title.generic': '任務執行失敗',
   'chat.runError.signInMessage.amr': 'Open Design 智慧體尚未登入，前往登入即可正常使用',
   'chat.runError.signInMessage.other': '{agent}尚未登入，請在本機檢查登入狀態。推薦使用 Open Design 智慧體，更穩定划算',

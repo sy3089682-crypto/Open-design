@@ -19,6 +19,8 @@ export const fa: Dict = {
   'chat.runError.title.connectionDropped': 'اتصال قطع شد',
   'chat.runError.title.signInRequired': 'نیاز به ورود',
   'chat.runError.title.rateLimited': 'محدودیت مصرف به پایان رسید',
+  'chat.runError.title.modelUnavailable': 'مدل در دسترس نیست',
+  'chat.runError.title.promptTooLarge': 'زمینه بیش از حد بزرگ است',
   'chat.runError.title.generic': 'اجرای وظیفه ناموفق بود',
   'chat.runError.signInMessage.amr': 'عامل Open Design هنوز وارد نشده است — برای استفاده وارد شوید.',
   'chat.runError.signInMessage.other': '{agent} وارد نشده است. وضعیت ورود را به‌صورت محلی بررسی کنید. عامل Open Design را توصیه می‌کنیم — پایدارتر و مقرون‌به‌صرفه‌تر.',

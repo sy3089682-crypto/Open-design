@@ -19,6 +19,8 @@ export const ja: Dict = {
   'chat.runError.title.connectionDropped': '接続が切断されました',
   'chat.runError.title.signInRequired': 'サインインが必要です',
   'chat.runError.title.rateLimited': '利用上限に達しました',
+  'chat.runError.title.modelUnavailable': 'モデルを利用できません',
+  'chat.runError.title.promptTooLarge': 'コンテキストが大きすぎます',
   'chat.runError.title.generic': 'タスクが失敗しました',
   'chat.runError.signInMessage.amr': 'Open Design エージェントはまだサインインしていません。サインインして使い始めてください。',
   'chat.runError.signInMessage.other': '{agent} がサインインしていません。ローカルでサインイン状態を確認してください。より安定してお得な Open Design エージェントがおすすめです。',

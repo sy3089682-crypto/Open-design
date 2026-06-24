@@ -19,6 +19,8 @@ export const ko: Dict = {
   'chat.runError.title.connectionDropped': '연결 끊김',
   'chat.runError.title.signInRequired': '로그인 필요',
   'chat.runError.title.rateLimited': '사용 한도 도달',
+  'chat.runError.title.modelUnavailable': '모델을 사용할 수 없음',
+  'chat.runError.title.promptTooLarge': '컨텍스트가 너무 큼',
   'chat.runError.title.generic': '작업 실패',
   'chat.runError.signInMessage.amr': 'Open Design 에이전트가 아직 로그인되지 않았습니다. 로그인하여 사용을 시작하세요.',
   'chat.runError.signInMessage.other': '{agent}이(가) 로그인되지 않았습니다. 로컬에서 로그인 상태를 확인하세요. 더 안정적이고 경제적인 Open Design 에이전트를 추천합니다.',

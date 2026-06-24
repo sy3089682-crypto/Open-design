@@ -897,7 +897,18 @@ export function ChatPane({
   // Per-case failure UI (button + copy + whether to promote AMR). Only
   // meaningful for a failed run (retryAssistant present).
   const runFailureUi = retryAssistant
-    ? resolveRunFailureUi(failedRunErrorEvent?.code, retryAssistant.agentId)
+    ? resolveRunFailureUi(failedRunErrorEvent?.code, retryAssistant.agentId, {
+        // Prefer the daemon's canonical classification (#3408 §5) when present;
+        // resolveRunFailureUi falls back to the code map otherwise.
+        failureCategory:
+          failedRunErrorEvent?.kind === 'status'
+            ? failedRunErrorEvent.failure_category ?? null
+            : null,
+        userAction:
+          failedRunErrorEvent?.kind === 'status'
+            ? failedRunErrorEvent.user_action ?? null
+            : null,
+      })
     : null;
   const hasInlineAmrAuthorizeFailure = Boolean(
     retryAssistant && onRetry && runFailureUi?.primaryAction === 'authorize',
@@ -2234,6 +2245,16 @@ export function ChatPane({
                               {t('chat.amrError.rechargeCta')}
                             </button>
                           ) : null}
+                          {/*
+                            'switch-model' and 'reduce-context' (#3408 §5) carry
+                            no bespoke primary button here: switching models is
+                            offered through the AMR promotion card below
+                            (showSwitchCard) and reducing context is user-side
+                            guidance. Both set secondaryRetry, so the Retry
+                            button below is their recovery action, and their
+                            distinct titleKey (modelUnavailable / promptTooLarge)
+                            names the failure type on the card.
+                          */}
                           {canResumeFailedRun ? (
                             // Resumable failure: continue the agent's existing
                             // CLI session instead of restarting from scratch, so

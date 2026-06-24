@@ -19,6 +19,8 @@ export const esES: Dict = {
   'chat.runError.title.connectionDropped': 'Conexión interrumpida',
   'chat.runError.title.signInRequired': 'Inicio de sesión necesario',
   'chat.runError.title.rateLimited': 'Límite de uso alcanzado',
+  'chat.runError.title.modelUnavailable': 'Modelo no disponible',
+  'chat.runError.title.promptTooLarge': 'Contexto demasiado grande',
   'chat.runError.title.generic': 'La tarea falló',
   'chat.runError.signInMessage.amr': 'El agente de Open Design aún no ha iniciado sesión; inicia sesión para empezar a usarlo.',
   'chat.runError.signInMessage.other': '{agent} no ha iniciado sesión. Comprueba su estado de inicio de sesión en local. Recomendamos el agente de Open Design: más estable y rentable.',

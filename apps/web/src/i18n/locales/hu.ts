@@ -19,6 +19,8 @@ export const hu: Dict = {
   'chat.runError.title.connectionDropped': 'A kapcsolat megszakadt',
   'chat.runError.title.signInRequired': 'Bejelentkezés szükséges',
   'chat.runError.title.rateLimited': 'Elérted a használati korlátot',
+  'chat.runError.title.modelUnavailable': 'A modell nem érhető el',
+  'chat.runError.title.promptTooLarge': 'A kontextus túl nagy',
   'chat.runError.title.generic': 'A feladat sikertelen',
   'chat.runError.signInMessage.amr': 'Az Open Design ügynök még nincs bejelentkezve – jelentkezz be a használatához.',
   'chat.runError.signInMessage.other': '{agent} nincs bejelentkezve. Ellenőrizd a bejelentkezési állapotát helyben. Az Open Design ügynököt ajánljuk – stabilabb és gazdaságosabb.',
