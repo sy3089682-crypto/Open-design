@@ -24,6 +24,7 @@ export const zhTW: Dict = {
   'chat.runError.title.generic': '任務執行失敗',
   'chat.runError.signInMessage.amr': 'Open Design 智慧體尚未登入，前往登入即可正常使用',
   'chat.runError.signInMessage.other': '{agent}尚未登入，請在本機檢查登入狀態。推薦使用 Open Design 智慧體，更穩定划算',
+  'chat.runError.switchModelCta': '切換到其他模型',
   'chat.runError.agentFallback': '智慧體',
   'chat.runError.sourceLabel': '錯誤原始碼',
   'chat.runError.sourceExpandAria': '展開錯誤原始碼',

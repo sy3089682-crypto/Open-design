@@ -24,6 +24,7 @@ export const id: Dict = {
   'chat.runError.title.generic': 'Tugas gagal',
   'chat.runError.signInMessage.amr': 'Agen Open Design belum masuk — masuk untuk mulai menggunakannya.',
   'chat.runError.signInMessage.other': '{agent} belum masuk. Periksa status masuknya secara lokal. Kami menyarankan agen Open Design — lebih stabil dan hemat.',
+  'chat.runError.switchModelCta': 'Ganti ke model lain',
   'chat.runError.agentFallback': 'agen',
   'chat.runError.sourceLabel': 'Sumber kesalahan',
   'chat.runError.sourceExpandAria': 'Perluas sumber kesalahan',

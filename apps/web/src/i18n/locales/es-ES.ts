@@ -24,6 +24,7 @@ export const esES: Dict = {
   'chat.runError.title.generic': 'La tarea falló',
   'chat.runError.signInMessage.amr': 'El agente de Open Design aún no ha iniciado sesión; inicia sesión para empezar a usarlo.',
   'chat.runError.signInMessage.other': '{agent} no ha iniciado sesión. Comprueba su estado de inicio de sesión en local. Recomendamos el agente de Open Design: más estable y rentable.',
+  'chat.runError.switchModelCta': 'Cambiar a otro modelo',
   'chat.runError.agentFallback': 'el agente',
   'chat.runError.sourceLabel': 'Origen del error',
   'chat.runError.sourceExpandAria': 'Mostrar el origen del error',

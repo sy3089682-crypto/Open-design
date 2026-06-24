@@ -24,6 +24,7 @@ export const ja: Dict = {
   'chat.runError.title.generic': 'タスクが失敗しました',
   'chat.runError.signInMessage.amr': 'Open Design エージェントはまだサインインしていません。サインインして使い始めてください。',
   'chat.runError.signInMessage.other': '{agent} がサインインしていません。ローカルでサインイン状態を確認してください。より安定してお得な Open Design エージェントがおすすめです。',
+  'chat.runError.switchModelCta': '別のモデルに切り替える',
   'chat.runError.agentFallback': 'エージェント',
   'chat.runError.sourceLabel': 'エラーのソース',
   'chat.runError.sourceExpandAria': 'エラーのソースを展開',

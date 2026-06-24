@@ -24,6 +24,7 @@ export const en: Dict = {
   'chat.runError.title.generic': 'Task failed',
   'chat.runError.signInMessage.amr': 'The Open Design agent isn\'t signed in yet — sign in to start using it.',
   'chat.runError.signInMessage.other': '{agent} isn\'t signed in. Check its sign-in status locally. We recommend the Open Design agent — steadier and better value.',
+  'chat.runError.switchModelCta': 'Switch to another model',
   'chat.runError.agentFallback': 'the agent',
   'chat.runError.sourceLabel': 'Error source',
   'chat.runError.sourceExpandAria': 'Expand error source',

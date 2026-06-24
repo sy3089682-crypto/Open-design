@@ -24,6 +24,7 @@ export const de: Dict = {
   'chat.runError.title.generic': 'Aufgabe fehlgeschlagen',
   'chat.runError.signInMessage.amr': 'Der Open Design-Agent ist noch nicht angemeldet – melde dich an, um ihn zu nutzen.',
   'chat.runError.signInMessage.other': '{agent} ist nicht angemeldet. Prüfe den Anmeldestatus lokal. Wir empfehlen den Open Design-Agenten – stabiler und günstiger.',
+  'chat.runError.switchModelCta': 'Anderes Modell wählen',
   'chat.runError.agentFallback': 'der Agent',
   'chat.runError.sourceLabel': 'Fehlerquelle',
   'chat.runError.sourceExpandAria': 'Fehlerquelle einblenden',

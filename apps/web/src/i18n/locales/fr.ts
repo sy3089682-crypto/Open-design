@@ -24,6 +24,7 @@ export const fr: Dict = {
   'chat.runError.title.generic': 'Échec de la tâche',
   'chat.runError.signInMessage.amr': 'L\'agent Open Design n\'est pas encore connecté — connectez-vous pour l\'utiliser.',
   'chat.runError.signInMessage.other': '{agent} n\'est pas connecté. Vérifiez son état de connexion en local. Nous recommandons l\'agent Open Design — plus stable et plus économique.',
+  'chat.runError.switchModelCta': 'Changer de modèle',
   'chat.runError.agentFallback': 'l\'agent',
   'chat.runError.sourceLabel': 'Source de l’erreur',
   'chat.runError.sourceExpandAria': 'Afficher la source de l’erreur',

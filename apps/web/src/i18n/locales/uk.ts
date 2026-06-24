@@ -24,6 +24,7 @@ export const uk: Dict = {
   'chat.runError.title.generic': 'Завдання не виконано',
   'chat.runError.signInMessage.amr': 'Агент Open Design ще не ввійшов — увійдіть, щоб почати користуватися ним.',
   'chat.runError.signInMessage.other': '{agent} не ввійшов. Перевірте стан входу локально. Рекомендуємо агента Open Design — стабільніший і вигідніший.',
+  'chat.runError.switchModelCta': 'Вибрати іншу модель',
   'chat.runError.agentFallback': 'агент',
   'chat.runError.sourceLabel': 'Джерело помилки',
   'chat.runError.sourceExpandAria': 'Розгорнути джерело помилки',

@@ -24,6 +24,7 @@ export const it: Dict = {
   'chat.runError.title.generic': 'Attività non riuscita',
   'chat.runError.signInMessage.amr': 'L\'agente Open Design non ha ancora effettuato l\'accesso — accedi per iniziare a usarlo.',
   'chat.runError.signInMessage.other': '{agent} non ha effettuato l\'accesso. Controlla lo stato di accesso in locale. Consigliamo l\'agente Open Design — più stabile e conveniente.',
+  'chat.runError.switchModelCta': 'Passa a un altro modello',
   'chat.runError.agentFallback': 'l\'agente',
   'chat.runError.sourceLabel': "Origine dell'errore",
   'chat.runError.sourceExpandAria': "Espandi l'origine dell'errore",
