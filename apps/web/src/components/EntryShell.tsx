@@ -175,6 +175,7 @@ import {
   MODEL_COST_TIER_LABEL_KEYS,
   type ModelCapabilityTag,
 } from './modelCapabilityTags';
+import { UnavailableAgentGrid } from './UnavailableAgentGrid';
 import { LanguageMenu } from './LanguageMenu';
 import { IntegrationsView, type IntegrationTab } from './IntegrationsView';
 import { InlineModelSwitcher } from './InlineModelSwitcher';
@@ -202,7 +203,7 @@ import type { KnownProvider } from '../state/config';
 import { saveOnboardingProfile } from '../state/onboarding-profile';
 import { testAgent, testApiProvider } from '../providers/connection-test';
 import { fetchProviderModels } from '../providers/provider-models';
-import { invalidateProjectFilesCache } from '../providers/registry';
+import { invalidateProjectFilesCache, openExternalUrl } from '../providers/registry';
 import {
   cancelVelaLogin,
   fetchVelaLoginStatus,
@@ -2107,6 +2108,7 @@ function OnboardingView({
       ),
   ) ?? null;
   const availableCliAgents = agents.filter((agent) => agent.available && agent.id !== 'amr');
+  const unavailableCliAgents = agents.filter((agent) => !agent.available && agent.id !== 'amr');
   const visibleAgents = availableCliAgents.filter((agent) => visibleAgentIds.includes(agent.id));
   const amrAgent = agents.find((agent) => agent.id === 'amr' && agent.available) ?? null;
   const amrSignedIn = amrStatus?.loggedIn === true;
@@ -3520,6 +3522,7 @@ function OnboardingView({
                 {connectExpanded === 'local' ? (
                   <OnboardingCliSetupPanel
                     agents={visibleAgents}
+                    unavailableAgents={unavailableCliAgents}
                     daemonLive={daemonLive}
                     selectedAgentId={config.agentId}
                     selectedAgent={selectedAgent}
@@ -3877,6 +3880,7 @@ function OnboardingView({
 
 function OnboardingCliSetupPanel({
   agents,
+  unavailableAgents,
   daemonLive,
   selectedAgentId,
   selectedAgent,
@@ -3891,6 +3895,7 @@ function OnboardingCliSetupPanel({
   onTest,
 }: {
   agents: AgentInfo[];
+  unavailableAgents: AgentInfo[];
   daemonLive: boolean;
   selectedAgentId: string | null;
   selectedAgent: AgentInfo | null;
@@ -3971,6 +3976,14 @@ function OnboardingCliSetupPanel({
       {showEmpty ? (
         <div className="onboarding-view__empty-slice">
           {t('settings.noAgentsDetected')}
+          {unavailableAgents.length > 0 ? (
+            <UnavailableAgentGrid
+              agents={unavailableAgents}
+              onInstallIntent={() => {}}
+              onRescan={onRefresh}
+              onOpenFixUrl={(url) => void openExternalUrl(url)}
+            />
+          ) : null}
         </div>
       ) : null}
       {selectedAgent && modelOptions.length > 0 ? (
