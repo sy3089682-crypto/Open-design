@@ -2096,6 +2096,7 @@ export interface Dict {
   'chat.runError.signInMessage.amr': string;
   'chat.runError.signInMessage.other': string;
   'chat.runError.switchModelCta': string;
+  'chat.runError.reduceContextCta': string;
   'chat.runError.agentFallback': string;
   'chat.runError.sourceLabel': string;
   'chat.runError.sourceExpandAria': string;

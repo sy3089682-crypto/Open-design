@@ -25,6 +25,7 @@ export const ko: Dict = {
   'chat.runError.signInMessage.amr': 'Open Design 에이전트가 아직 로그인되지 않았습니다. 로그인하여 사용을 시작하세요.',
   'chat.runError.signInMessage.other': '{agent}이(가) 로그인되지 않았습니다. 로컬에서 로그인 상태를 확인하세요. 더 안정적이고 경제적인 Open Design 에이전트를 추천합니다.',
   'chat.runError.switchModelCta': '다른 모델로 전환',
+  'chat.runError.reduceContextCta': '새 대화',
   'chat.runError.agentFallback': '에이전트',
   'chat.runError.sourceLabel': '오류 소스',
   'chat.runError.sourceExpandAria': '오류 소스 펼치기',

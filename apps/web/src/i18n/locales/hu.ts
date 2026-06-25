@@ -25,6 +25,7 @@ export const hu: Dict = {
   'chat.runError.signInMessage.amr': 'Az Open Design ügynök még nincs bejelentkezve – jelentkezz be a használatához.',
   'chat.runError.signInMessage.other': '{agent} nincs bejelentkezve. Ellenőrizd a bejelentkezési állapotát helyben. Az Open Design ügynököt ajánljuk – stabilabb és gazdaságosabb.',
   'chat.runError.switchModelCta': 'Váltás másik modellre',
+  'chat.runError.reduceContextCta': 'Új beszélgetés',
   'chat.runError.agentFallback': 'az ügynök',
   'chat.runError.sourceLabel': 'Hibaforrás',
   'chat.runError.sourceExpandAria': 'Hibaforrás kibontása',

@@ -25,6 +25,7 @@ export const ar: Dict = {
   'chat.runError.signInMessage.amr': 'لم يتم تسجيل دخول وكيل Open Design بعد — سجّل الدخول لبدء استخدامه.',
   'chat.runError.signInMessage.other': '{agent} لم يسجّل الدخول. تحقق من حالة تسجيل الدخول محليًا. نوصي بوكيل Open Design — أكثر ثباتًا وأفضل قيمة.',
   'chat.runError.switchModelCta': 'التبديل إلى نموذج آخر',
+  'chat.runError.reduceContextCta': 'محادثة جديدة',
   'chat.runError.agentFallback': 'الوكيل',
   'chat.runError.sourceLabel': 'مصدر الخطأ',
   'chat.runError.sourceExpandAria': 'توسيع مصدر الخطأ',

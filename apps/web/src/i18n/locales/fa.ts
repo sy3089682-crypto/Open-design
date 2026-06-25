@@ -25,6 +25,7 @@ export const fa: Dict = {
   'chat.runError.signInMessage.amr': 'عامل Open Design هنوز وارد نشده است — برای استفاده وارد شوید.',
   'chat.runError.signInMessage.other': '{agent} وارد نشده است. وضعیت ورود را به‌صورت محلی بررسی کنید. عامل Open Design را توصیه می‌کنیم — پایدارتر و مقرون‌به‌صرفه‌تر.',
   'chat.runError.switchModelCta': 'تغییر به مدل دیگر',
+  'chat.runError.reduceContextCta': 'گفتگوی جدید',
   'chat.runError.agentFallback': 'عامل',
   'chat.runError.sourceLabel': 'منبع خطا',
   'chat.runError.sourceExpandAria': 'گسترش منبع خطا',

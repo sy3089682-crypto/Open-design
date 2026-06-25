@@ -25,6 +25,7 @@ export const ru: Dict = {
   'chat.runError.signInMessage.amr': 'Агент Open Design ещё не вошёл в систему — войдите, чтобы начать им пользоваться.',
   'chat.runError.signInMessage.other': '{agent} не выполнил вход. Проверьте статус входа локально. Рекомендуем агента Open Design — стабильнее и выгоднее.',
   'chat.runError.switchModelCta': 'Выбрать другую модель',
+  'chat.runError.reduceContextCta': 'Новый разговор',
   'chat.runError.agentFallback': 'агент',
   'chat.runError.sourceLabel': 'Источник ошибки',
   'chat.runError.sourceExpandAria': 'Развернуть источник ошибки',

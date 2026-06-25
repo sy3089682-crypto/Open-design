@@ -2223,6 +2223,22 @@ export function ChatPane({
                             >
                               {t('chat.runError.switchModelCta')}
                             </button>
+                          ) : runFailureUi.primaryAction === 'reduce-context' ? (
+                            // prompt_too_large: retrying re-sends the same
+                            // oversized context, so the recovery path is to
+                            // start fresh. Offer "New conversation" as the
+                            // primary CTA (reuses the composer's
+                            // onNewConversation plumbing); Retry stays SECONDARY
+                            // below via secondaryRetry so the user can still
+                            // re-run after trimming the thread themselves.
+                            <button
+                              type="button"
+                              className="chat-error-action"
+                              disabled={newConversationDisabled}
+                              onClick={() => onNewConversation?.()}
+                            >
+                              {t('chat.runError.reduceContextCta')}
+                            </button>
                           ) : runFailureUi.primaryAction === 'recharge' ? (
                             <button
                               type="button"
@@ -2265,13 +2281,12 @@ export function ChatPane({
                             </button>
                           ) : null}
                           {/*
-                            'reduce-context' (#3408 §5) carries no bespoke
-                            primary button here: reducing context is user-side
-                            guidance. It sets secondaryRetry, so the Retry
-                            button below is its recovery action, and its
-                            distinct titleKey (promptTooLarge) names the failure
-                            type on the card. ('switch-model' renders its own
-                            model-picker CTA above; Retry stays secondary.)
+                            'reduce-context' (#3408 §5, #4782) renders its own
+                            "New conversation" primary CTA above; Retry stays
+                            secondary via secondaryRetry, and its distinct
+                            titleKey (promptTooLarge) names the failure type on
+                            the card. ('switch-model' likewise renders its own
+                            model-picker CTA above with Retry secondary.)
                           */}
                           {canResumeFailedRun ? (
                             // Resumable failure: continue the agent's existing

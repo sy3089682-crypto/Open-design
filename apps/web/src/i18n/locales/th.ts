@@ -25,6 +25,7 @@ export const th: Dict = {
   'chat.runError.signInMessage.amr': 'เอเจนต์ Open Design ยังไม่ได้ลงชื่อเข้าใช้ — ลงชื่อเข้าใช้เพื่อเริ่มใช้งาน',
   'chat.runError.signInMessage.other': '{agent} ยังไม่ได้ลงชื่อเข้าใช้ โปรดตรวจสอบสถานะการลงชื่อเข้าใช้ในเครื่อง เราแนะนำเอเจนต์ Open Design ที่เสถียรและคุ้มค่ากว่า',
   'chat.runError.switchModelCta': 'สลับไปใช้โมเดลอื่น',
+  'chat.runError.reduceContextCta': 'การสนทนาใหม่',
   'chat.runError.agentFallback': 'เอเจนต์',
   'chat.runError.sourceLabel': 'แหล่งที่มาของข้อผิดพลาด',
   'chat.runError.sourceExpandAria': 'ขยายแหล่งที่มาของข้อผิดพลาด',

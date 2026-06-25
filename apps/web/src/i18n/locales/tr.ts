@@ -25,6 +25,7 @@ export const tr: Dict = {
   'chat.runError.signInMessage.amr': 'Open Design aracısı henüz oturum açmadı — kullanmaya başlamak için oturum açın.',
   'chat.runError.signInMessage.other': '{agent} oturum açmadı. Oturum durumunu yerel olarak kontrol edin. Daha kararlı ve hesaplı Open Design aracısını öneririz.',
   'chat.runError.switchModelCta': 'Başka bir modele geç',
+  'chat.runError.reduceContextCta': 'Yeni sohbet',
   'chat.runError.agentFallback': 'aracı',
   'chat.runError.sourceLabel': 'Hata kaynağı',
   'chat.runError.sourceExpandAria': 'Hata kaynağını genişlet',

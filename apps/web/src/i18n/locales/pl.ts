@@ -25,6 +25,7 @@ export const pl: Dict = {
   'chat.runError.signInMessage.amr': 'Agent Open Design nie jest jeszcze zalogowany — zaloguj się, aby zacząć go używać.',
   'chat.runError.signInMessage.other': '{agent} nie jest zalogowany. Sprawdź jego stan logowania lokalnie. Polecamy agenta Open Design — stabilniejszego i korzystniejszego.',
   'chat.runError.switchModelCta': 'Przełącz na inny model',
+  'chat.runError.reduceContextCta': 'Nowa rozmowa',
   'chat.runError.agentFallback': 'agent',
   'chat.runError.sourceLabel': 'Źródło błędu',
   'chat.runError.sourceExpandAria': 'Rozwiń źródło błędu',
