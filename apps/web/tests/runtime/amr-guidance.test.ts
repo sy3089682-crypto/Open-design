@@ -214,6 +214,20 @@ describe('resolveRunFailureUi — daemon user_action drives the CTA', () => {
     ).toBe('chat.runError.title.modelUnavailable');
   });
 
+  it('keeps the Antigravity RATE_LIMITED terminal switch-model CTA even when classified retry', () => {
+    // Regression: the daemon classifies retryable rate limits as
+    // user_action 'retry'. Without the code-specific override ahead of the
+    // user_action routing, a classified Antigravity RATE_LIMITED run would fall
+    // to the generic retry card and lose agy's terminal model switcher.
+    const ui = resolveRunFailureUi('RATE_LIMITED', 'antigravity', {
+      userAction: 'retry',
+    });
+    expect(ui.primaryAction).toBe('launch-terminal-switch-model');
+    expect(ui.titleKey).toBe('chat.runError.title.rateLimited');
+    expect(ui.secondaryRetry).toBe(true);
+    expect(ui.showSwitchCard).toBe(false);
+  });
+
   it('lets a classified user_action beat the raw-code map', () => {
     // The bare code would resolve to a plain generic retry with no card; the
     // daemon-decided user_action takes precedence.

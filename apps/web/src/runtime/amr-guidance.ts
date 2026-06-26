@@ -174,6 +174,22 @@ function uiFromUserAction(
   agentId: string | null | undefined,
   code: string | null | undefined,
 ): RunFailureUi {
+  // Antigravity quota failures keep their code-specific override ahead of the
+  // user_action routing. agy has no `--model` flag (upstream #35), so the only
+  // recovery for a rate-limited model is opening its terminal model switcher.
+  // The daemon classifies retryable rate limits as `user_action: 'retry'`,
+  // which would otherwise fall through to the generic retry card below and lose
+  // this agent's escape hatch — mirror uiFromErrorCode's Antigravity RATE_LIMITED
+  // branch here so a classified run still gets launch-terminal-switch-model.
+  if (agentId === 'antigravity' && code === 'RATE_LIMITED') {
+    return {
+      primaryAction: 'launch-terminal-switch-model',
+      titleKey: 'chat.runError.title.rateLimited',
+      messageKey: null,
+      secondaryRetry: true,
+      showSwitchCard: false,
+    };
+  }
   switch (userAction) {
     case 'login': {
       if (agentId === 'amr') {
