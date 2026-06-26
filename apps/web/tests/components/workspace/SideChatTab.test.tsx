@@ -78,4 +78,48 @@ describe('SideChatTab', () => {
       }),
     );
   });
+
+  it('threads onOpenSettings through to ChatPane so the switch-model CTA works in side-chat', () => {
+    // Regression: the error-card switch-model / reduce-context CTAs use
+    // onOpenSettings / onNewConversation; without them threaded to this mount
+    // those primary recovery buttons render but dead-click on the side-chat
+    // surface. Assert SideChatTab forwards both handlers.
+    const config = { mode: 'daemon', agentCliEnv: {} } as unknown as AppConfig;
+    const onOpenSettings = vi.fn();
+    const onNewConversation = vi.fn();
+    const conversations = [
+      {
+        id: 'conv-1',
+        title: 'Current',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        projectId: 'project-1',
+        messageCount: 0,
+        sessionMode: 'design',
+      },
+    ] as unknown as Conversation[];
+
+    render(
+      <SideChatTab
+        projectId="project-1"
+        conversationId="conv-1"
+        config={config}
+        agentsById={new Map()}
+        locale="en"
+        projectFiles={[]}
+        conversations={conversations}
+        onSelectConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+        onNewConversation={onNewConversation}
+        onOpenSettings={onOpenSettings}
+      />,
+    );
+
+    const props = chatPaneMock.mock.calls[0]?.[0] as {
+      onOpenSettings?: (section?: string) => void;
+      onNewConversation?: () => void;
+    };
+    expect(props.onOpenSettings).toBe(onOpenSettings);
+    expect(props.onNewConversation).toBe(onNewConversation);
+  });
 });

@@ -67,6 +67,7 @@ import type { QuestionForm } from '../artifacts/question-form';
 import { DesignFilesPanel, type DesignFilesNavState } from './DesignFilesPanel';
 import { DesignBrowserPanel, labelFromUrl, type BrowserPageInfo } from './DesignBrowserPanel';
 import type { PluginFolderAgentAction } from './design-files/pluginFolderActions';
+import type { SettingsSection } from './SettingsDialog';
 import { designSystemGithubEvidenceState, repoConnectCopy } from './design-system-github-evidence';
 import { APP_CHROME_FILE_ACTIONS_ID } from './AppChromeHeader';
 import { FileViewer, LiveArtifactViewer } from './FileViewer';
@@ -181,6 +182,9 @@ interface Props {
   onRenameConversation?: (id: string, title: string) => void;
   onConversationSessionModeChange?: (id: string, mode: ChatSessionMode) => void;
   onNewConversation?: () => void;
+  /** Opens the settings dialog; threaded down to the side-chat ChatPane so its
+   *  switch-model recovery CTA opens the model picker instead of dead-clicking. */
+  onOpenSettings?: (section?: SettingsSection) => void;
   activeConversationChat?: ActiveConversationChatState;
   onActiveContextChange?: (context: WorkspaceContextItem | null) => void;
   onWorkspaceContextsChange?: (contexts: WorkspaceContextItem[]) => void;
@@ -420,6 +424,7 @@ export function FileWorkspace({
   onRenameConversation,
   onConversationSessionModeChange,
   onNewConversation,
+  onOpenSettings,
   activeConversationChat,
   onActiveContextChange,
   onWorkspaceContextsChange,
@@ -2218,6 +2223,7 @@ export function FileWorkspace({
             onRenameConversation={onRenameConversation}
             onSessionModeChange={onConversationSessionModeChange}
             onNewConversation={onNewConversation}
+            onOpenSettings={onOpenSettings}
             activeConversationChat={activeConversationChat}
             onRequestOpenFile={openFile}
           />

@@ -6404,6 +6404,7 @@ export function ProjectView({
           onRenameConversation={handleRenameConversation}
           onConversationSessionModeChange={handleConversationSessionModeChange}
           onNewConversation={handleNewConversation}
+          onOpenSettings={onOpenSettings}
           activeConversationChat={activeConversationChatState}
           onActiveContextChange={handleActiveWorkspaceContextChange}
           onWorkspaceContextsChange={handleWorkspaceContextsChange}
