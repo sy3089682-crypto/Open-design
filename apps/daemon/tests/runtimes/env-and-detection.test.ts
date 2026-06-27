@@ -82,6 +82,25 @@ test('spawnEnvForAgent applies configured Codex env without mutating the base en
   assert.equal('CODEX_BIN' in base, false);
 });
 
+test('spawnEnvForAgent scopes zcode runtime data under OD_DATA_DIR', () => {
+  const env = spawnEnvForAgent(
+    'zcode',
+    {
+      OD_DATA_DIR: '/tmp/od-data',
+      PATH: '/usr/bin',
+    },
+    {},
+    {},
+  );
+
+  assert.equal(env.ZCODE_STORAGE_DIR, join('/tmp/od-data', 'zcode'));
+  assert.equal(
+    env.ZCODE_SESSION_DB_PATH,
+    join('/tmp/od-data', 'zcode', 'session.db'),
+  );
+  assert.equal(env.PATH, '/usr/bin');
+});
+
 test('spawnEnvForAgent reapplies sandbox state roots after configured env overrides', () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'od-agent-env-sandbox-'));
   try {
@@ -923,6 +942,41 @@ test('detectAgents applies configured env while probing the CLI', async () => {
       const detected = agents.find((agent) => agent.id === 'claude');
       assert.equal(detected?.available, true);
       assert.equal(detected?.version, '/tmp/claude-config-probe');
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('detectAgents finds zcode via ZCODE_BIN override', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'od-zcode-detect-'));
+  try {
+    await withEnvSnapshot(['PATH', 'OD_AGENT_HOME', 'ZCODE_BIN'], async () => {
+      const bin = join(dir, process.platform === 'win32' ? 'zcode.cmd' : 'zcode');
+      if (process.platform === 'win32') {
+        writeFileSync(
+          bin,
+          '@echo off\r\nif "%~1"=="--version" echo zcode 0.14.9& exit /b 0\r\nexit /b 0\r\n',
+        );
+      } else {
+        writeFileSync(
+          bin,
+          '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "zcode 0.14.9"; exit 0; fi\nexit 0\n',
+        );
+        chmodSync(bin, 0o755);
+      }
+      process.env.PATH = '';
+      process.env.OD_AGENT_HOME = join(dir, 'empty-home');
+      delete process.env.ZCODE_BIN;
+
+      const agents = await detectAgents({
+        zcode: { ZCODE_BIN: bin },
+      });
+
+      const detected = agents.find((agent) => agent.id === 'zcode');
+      assert.equal(detected?.available, true);
+      assert.equal(detected?.path, bin);
+      assert.equal(detected?.version, 'zcode 0.14.9');
     });
   } finally {
     rmSync(dir, { recursive: true, force: true });
