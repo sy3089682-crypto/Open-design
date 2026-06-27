@@ -210,6 +210,7 @@ const AGENT_CLI_ENV_KEYS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['qwen', new Set(['QWEN_BIN'])],
   ['trae-cli', new Set(['TRAE_CLI_BIN'])],
   ['vibe', new Set(['VIBE_BIN'])],
+  ['zcode', new Set(['ZCODE_BIN'])],
 ]);
 
 const AGENT_CLI_AUTH_ENV_KEYS: ReadonlyMap<string, {

@@ -40,6 +40,7 @@ import { createClaudeStreamHandler } from './runtimes/claude-stream.js';
 import { diagnoseClaudeCliFailure } from './claude-diagnostics.js';
 import { createCopilotStreamHandler } from './copilot-stream.js';
 import { createJsonEventStreamHandler } from './runtimes/json-event-stream.js';
+import { createZcodeProtocolClient } from './runtimes/zcode-protocol.js';
 import { agentCliEnvForAgent, validateAgentCliEnv } from './app-config.js';
 import {
   classifyAgentAuthFailure,
@@ -2103,7 +2104,11 @@ async function testAgentConnectionInternal(
       };
     }
     const stdinMode =
-      def.promptViaStdin || def.streamFormat === 'acp-json-rpc' ? 'pipe' : 'ignore';
+      def.promptViaStdin ||
+        def.streamFormat === 'acp-json-rpc' ||
+        def.streamFormat === 'zcode-protocol'
+        ? 'pipe'
+        : 'ignore';
     const baseEnv = spawnEnvForAgent(
       input.agentId,
       {
@@ -2180,6 +2185,58 @@ async function testAgentConnectionInternal(
         resolve({ kind: 'exit', code, signal });
       });
     });
+    const cancellationPromise = new Promise<{ kind: 'timeout' } | { kind: 'aborted' }>((resolve) => {
+      timer = setTimeout(() => resolve({ kind: 'timeout' }), agentTimeoutMs());
+      abortHandler = () => resolve({ kind: 'aborted' });
+      if (input.signal?.aborted) {
+        abortHandler();
+      } else {
+        input.signal?.addEventListener('abort', abortHandler, { once: true });
+      }
+    });
+
+    if (def.streamFormat === 'zcode-protocol') {
+      child.stdout?.setEncoding('utf8');
+      child.stderr?.setEncoding('utf8');
+      child.stdout?.on('data', (chunk: string) => sink.appendRawStdout(chunk));
+      child.stderr?.on('data', (chunk: string) => sink.send('stderr', { chunk }));
+      phase = 'connection_smoke_test';
+
+      const zcode = createZcodeProtocolClient(child);
+      try {
+        const winner = await Promise.race([
+          zcode.request({
+            id: 'connection-test',
+            method: 'session/list',
+            params: {},
+          }, agentTimeoutMs()).then((response) => ({
+            kind: 'response' as const,
+            response,
+          })),
+          cancellationPromise,
+        ]);
+
+        if (winner.kind === 'timeout' || winner.kind === 'aborted') {
+          return resultFromCancellation(winner.kind);
+        }
+
+        const latencyMs = Date.now() - start;
+        console.log(`[test:agent] ${def.name} → ok in ${(latencyMs / 1000).toFixed(1)}s`);
+        return {
+          ok: true,
+          kind: 'success',
+          latencyMs,
+          model,
+          agentName: def.name,
+          sample: 'session/list ok',
+          diagnostics: buildDiagnostics({ phase: 'connection_smoke_test' }),
+        };
+      } catch (error) {
+        return resultFromStreamError(error);
+      } finally {
+        zcode.dispose();
+      }
+    }
 
     const { acpSession } = attachAgentStreamHandlers(
       def,
@@ -2411,15 +2468,6 @@ async function testAgentConnectionInternal(
       });
       child.stdin.end(formatPromptForAgentStdin(def, SMOKE_PROMPT), 'utf8');
     }
-    const cancellationPromise = new Promise<{ kind: 'timeout' } | { kind: 'aborted' }>((resolve) => {
-      timer = setTimeout(() => resolve({ kind: 'timeout' }), agentTimeoutMs());
-      abortHandler = () => resolve({ kind: 'aborted' });
-      if (input.signal?.aborted) {
-        abortHandler();
-      } else {
-        input.signal?.addEventListener('abort', abortHandler, { once: true });
-      }
-    });
     const streamError = sink.streamError.then((error) => ({
       kind: 'streamError' as const,
       error,

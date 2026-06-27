@@ -153,6 +153,10 @@ async function withFakeKimi<T>(script: string, run: () => Promise<T>): Promise<T
   return withFakeAgent('kimi', script, run);
 }
 
+async function withFakeZcode<T>(script: string, run: () => Promise<T>): Promise<T> {
+  return withFakeAgent('zcode', script, run);
+}
+
 async function waitForFile(file: string, timeoutMs = 5_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -2118,6 +2122,49 @@ setImmediate(() => process.exit(0));
           kind: 'success',
           agentName: 'Codex CLI',
           sample: 'ok',
+        });
+      },
+    );
+  });
+
+  it('reports success for a fake ZCode app-server session/list probe', async () => {
+    await withFakeZcode(
+      `
+if (process.argv[2] === '--version') {
+  console.log('zcode 0.14.9');
+  process.exit(0);
+}
+if (process.argv[2] !== 'app-server') {
+  console.error('unexpected args: ' + process.argv.slice(2).join(' '));
+  process.exit(1);
+}
+
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  input += chunk;
+  const lines = input.split('\\n');
+  input = lines.pop() || '';
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const request = JSON.parse(trimmed);
+    if (request.method === 'session/list') {
+      console.log(JSON.stringify({
+        id: request.id,
+        result: { sessions: [] },
+      }));
+    }
+  }
+});
+`,
+      async () => {
+        const result = await testAgentConnection({ agentId: 'zcode' });
+        expect(result).toMatchObject({
+          ok: true,
+          kind: 'success',
+          agentName: 'ZCode',
+          sample: 'session/list ok',
         });
       },
     );
