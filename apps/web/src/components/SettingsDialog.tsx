@@ -590,6 +590,7 @@ const AGENT_SHORT_DESCRIPTIONS: Record<string, string> = {
   claude: 'Anthropic official CLI',
   codex: 'OpenAI official CLI',
   'cursor-agent': 'Cursor command line',
+  zcode: 'Zhipu AI coding CLI',
   gemini: 'Google official CLI',
   opencode: 'Open-source agent CLI',
   qwen: 'Qwen coding CLI',
@@ -676,6 +677,12 @@ const AGENT_CLI_ENV_FIELDS = [
     labelSuffix: 'OPENAI_API_KEY',
     placeholder: 'Paste OPENAI_API_KEY',
     secret: true,
+  },
+  {
+    agentId: 'zcode',
+    envKey: 'ZCODE_BIN',
+    labelKey: 'settings.cliEnvZcodeBin',
+    placeholder: '/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs',
   },
 ] as const;
 
@@ -1226,6 +1233,7 @@ export function SettingsDialog({
   const [agentTestState, setAgentTestState] = useState<TestState>({
     status: 'idle',
   });
+  const [pendingCliEnvFocusAgentId, setPendingCliEnvFocusAgentId] = useState<string | null>(null);
   const [amrCardStatus, setAmrCardStatus] = useState<VelaLoginStatus | null>(null);
   const [amrCardStatusReady, setAmrCardStatusReady] = useState(false);
   const [amrWalletSnapshot, setAmrWalletSnapshot] = useState<AmrWalletSnapshot | null>(null);
@@ -1728,6 +1736,15 @@ export function SettingsDialog({
         : {}),
     };
   };
+  const cliEnvDetailsRef = useRef<HTMLDetailsElement | null>(null);
+  useEffect(() => {
+    if (!pendingCliEnvFocusAgentId || pendingCliEnvFocusAgentId !== cfg.agentId) return;
+    const details = cliEnvDetailsRef.current;
+    if (!details) return;
+    details.open = true;
+    details.scrollIntoView({ block: 'nearest' });
+    setPendingCliEnvFocusAgentId(null);
+  }, [cfg.agentId, pendingCliEnvFocusAgentId]);
   useEffect(() => {
     const handleReturnToSettings = () => {
       if (
@@ -4075,7 +4092,10 @@ export function SettingsDialog({
                         {unavailableAgents.map((a) => {
                           const installUrl = sanitizeHttpsUrl(a.installUrl);
                           const docsUrl = sanitizeHttpsUrl(a.docsUrl);
-                          const hasLinks = Boolean(installUrl || docsUrl);
+                          const hasCliEnvPathField = AGENT_CLI_ENV_FIELDS.some(
+                            (field) => field.agentId === a.id,
+                          );
+                          const hasLinks = Boolean(installUrl || docsUrl || hasCliEnvPathField);
                           const description = AGENT_SHORT_DESCRIPTIONS[a.id];
                           const agentName = displayAgentName(a);
                           const diagnosticHandlers = diagnosticHandlersForAgent(a);
@@ -4132,6 +4152,18 @@ export function SettingsDialog({
                                       >
                                         {t('settings.agentInstall.install')}
                                       </a>
+                                    ) : null}
+                                    {hasCliEnvPathField ? (
+                                      <button
+                                        type="button"
+                                        className="agent-card-link agent-card-link--ghost"
+                                        onClick={() => {
+                                          setCfg((c) => ({ ...c, agentId: a.id }));
+                                          setPendingCliEnvFocusAgentId(a.id);
+                                        }}
+                                      >
+                                        {t('settings.agentInstall.configurePath')}
+                                      </button>
                                     ) : null}
                                   </div>
                                 ) : null}
@@ -4252,6 +4284,7 @@ export function SettingsDialog({
                   <details
                     className="agent-cli-env"
                     data-testid="settings-cli-env"
+                    ref={cliEnvDetailsRef}
                   >
                     <summary className="agent-cli-env-summary">
                       <span className="agent-cli-env-summary-title">

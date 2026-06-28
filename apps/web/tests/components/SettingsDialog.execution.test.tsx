@@ -2182,6 +2182,44 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
     );
   });
 
+  it('lets users configure a custom zcode path from the unavailable agent list', async () => {
+    const unavailableZcode: AgentInfo = {
+      id: 'zcode',
+      name: 'ZCode',
+      bin: 'zcode',
+      available: false,
+      version: null,
+      models: [],
+    };
+    const { onPersist } = renderSettingsDialog(
+      { mode: 'daemon', agentId: 'codex' },
+      { agents: [availableAgents[0]!, unavailableZcode] },
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Local CLI.*1 installed/i }));
+    fireEvent.click(screen.getByText('Available to install (1)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Configure path' }));
+
+    const zcodePathInput = await screen.findByLabelText('ZCode executable path');
+    fireEvent.change(zcodePathInput, {
+      target: { value: ' /Applications/ZCode.app/Contents/Resources/glm/zcode.cjs ' },
+    });
+
+    await waitForPersist(
+      onPersist,
+      expect.objectContaining({
+        mode: 'daemon',
+        agentId: 'zcode',
+        agentCliEnv: {
+          zcode: {
+            ZCODE_BIN: '/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs',
+          },
+        },
+      }),
+      {},
+    );
+  });
+
   it('disables Local CLI mode when the daemon is offline', () => {
     renderSettingsDialog(
       { mode: 'api' },

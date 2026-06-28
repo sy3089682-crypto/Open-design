@@ -276,6 +276,7 @@ export interface Dict {
   'settings.testUnknown': string;
   'settings.agentInstall.install': string;
   'settings.agentInstall.docs': string;
+  'settings.agentInstall.configurePath': string;
   'settings.agentInstall.pathHint': string;
   'settings.agentInstall.stepOpenLinks': string;
   'settings.agentInstall.stepAuth': string;
@@ -401,6 +402,7 @@ export interface Dict {
   'settings.cliEnvCodexBin': string;
   'settings.cliEnvCodexBaseUrl': string;
   'settings.cliEnvCodexApiKey': string;
+  'settings.cliEnvZcodeBin': string;
   'settings.modelCustom': string;
   'settings.modelCustomLabel': string;
   'settings.modelCustomPlaceholder': string;
