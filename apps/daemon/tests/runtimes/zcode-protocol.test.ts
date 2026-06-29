@@ -245,4 +245,80 @@ describe('createZcodeProtocolClient', () => {
       'zcode protocol client already disposed',
     );
   });
+
+  it('aborts an in-flight request when the signal fires', async () => {
+    const child = createFakeChild();
+    const client = createZcodeProtocolClient(child);
+    clients.push(client);
+
+    const controller = new AbortController();
+    const pending = client.request(
+      { id: 'req-abort', method: 'session/send', params: {} },
+      10_000,
+      controller.signal,
+    );
+
+    controller.abort(new Error('run cancelled'));
+    await expect(pending).rejects.toThrow('run cancelled');
+
+    // A late response for the now-aborted id must be safely ignored.
+    expect(() =>
+      child.stdout?.write(`${JSON.stringify({ id: 'req-abort', result: { ok: true } })}\n`),
+    ).not.toThrow();
+  });
+
+  it('rejects immediately for an already-aborted signal without writing to stdin', async () => {
+    const child = createFakeChild();
+    const client = createZcodeProtocolClient(child);
+    clients.push(client);
+
+    let stdinPayload = '';
+    child.stdin?.on('data', (chunk) => {
+      stdinPayload += String(chunk);
+    });
+
+    const controller = new AbortController();
+    controller.abort(new Error('already gone'));
+
+    await expect(
+      client.request(
+        { id: 'req-pre', method: 'session/list', params: {} },
+        10_000,
+        controller.signal,
+      ),
+    ).rejects.toThrow('already gone');
+    expect(stdinPayload).toBe('');
+  });
+
+  it('detaches the abort listener once a response settles the request', async () => {
+    const child = createFakeChild();
+    const client = createZcodeProtocolClient(child);
+    clients.push(client);
+
+    const controller = new AbortController();
+    const pending = client.request(
+      { id: 'req-settle', method: 'session/list', params: {} },
+      10_000,
+      controller.signal,
+    );
+
+    child.stdout?.write(`${JSON.stringify({ id: 'req-settle', result: { sessions: [] } })}\n`);
+    await expect(pending).resolves.toMatchObject({
+      id: 'req-settle',
+      result: { sessions: [] },
+    });
+
+    // Aborting after the request already resolved must be a harmless no-op.
+    expect(() => controller.abort(new Error('too late'))).not.toThrow();
+  });
+
+  it('rejects with a timeout error when no response arrives', async () => {
+    const child = createFakeChild();
+    const client = createZcodeProtocolClient(child);
+    clients.push(client);
+
+    await expect(
+      client.request({ id: 'req-timeout', method: 'session/list', params: {} }, 5),
+    ).rejects.toThrow('Timed out waiting for zcode app-server response');
+  });
 });

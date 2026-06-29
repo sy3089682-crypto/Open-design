@@ -14,6 +14,10 @@ type PendingRequest = {
   reject: (error: Error) => void;
   resolve: (response: ZcodeProtocolResponse) => void;
   timer: ReturnType<typeof setTimeout>;
+  // Detaches the AbortSignal listener (if any) once the request settles by
+  // response/timeout/close, so an abort after settle is a no-op and the
+  // listener does not leak.
+  cleanup: () => void;
 };
 
 /**
@@ -31,6 +35,13 @@ function isRecord(value: unknown): value is JsonRecord {
 
 function errorMessageFromPayload(error: JsonRecord): string {
   return typeof error.message === 'string' ? error.message : JSON.stringify(error);
+}
+
+function abortReason(signal: AbortSignal): Error {
+  const reason = signal.reason;
+  if (reason instanceof Error) return reason;
+  if (typeof reason === 'string' && reason.length > 0) return new Error(reason);
+  return new Error('zcode app-server request aborted');
 }
 
 export function createZcodeProtocolClient(child: ChildProcess) {
@@ -64,6 +75,7 @@ export function createZcodeProtocolClient(child: ChildProcess) {
   const rejectPending = (error: Error) => {
     for (const [id, entry] of pending) {
       clearTimeout(entry.timer);
+      entry.cleanup();
       pending.delete(id);
       entry.reject(error);
     }
@@ -93,6 +105,7 @@ export function createZcodeProtocolClient(child: ChildProcess) {
         const match = pending.get(id);
         if (match) {
           clearTimeout(match.timer);
+          match.cleanup();
           pending.delete(id);
           if (isRecord(parsed.error)) {
             match.reject(
@@ -136,7 +149,11 @@ export function createZcodeProtocolClient(child: ChildProcess) {
   child.on('close', onClose);
 
   return {
-    request(request: ZcodeProtocolRequest, timeoutMs = 10_000): Promise<ZcodeProtocolResponse> {
+    request(
+      request: ZcodeProtocolRequest,
+      timeoutMs = 10_000,
+      signal?: AbortSignal,
+    ): Promise<ZcodeProtocolResponse> {
       if (disposed) {
         return Promise.reject(new Error('zcode protocol client already disposed'));
       }
@@ -144,21 +161,44 @@ export function createZcodeProtocolClient(child: ChildProcess) {
       if (!stdin) {
         return Promise.reject(new Error('zcode app-server stdin is not available'));
       }
+      // An already-aborted signal short-circuits before anything is sent.
+      if (signal?.aborted) {
+        return Promise.reject(abortReason(signal));
+      }
 
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => {
+          const entry = pending.get(request.id);
+          entry?.cleanup();
           pending.delete(request.id);
           reject(
             new Error(`Timed out waiting for zcode app-server response. stderr: ${stderrTail}`),
           );
         }, timeoutMs);
 
-        pending.set(request.id, { resolve, reject, timer });
+        let onAbort: (() => void) | undefined;
+        // Removes the abort listener; runs on response/timeout/close so an abort
+        // after the request has settled is a no-op.
+        const cleanup = () => {
+          if (onAbort) signal?.removeEventListener('abort', onAbort);
+        };
+
+        if (signal) {
+          onAbort = () => {
+            clearTimeout(timer);
+            pending.delete(request.id);
+            reject(abortReason(signal));
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+
+        pending.set(request.id, { resolve, reject, timer, cleanup });
 
         try {
           stdin.write(`${JSON.stringify(request)}\n`);
         } catch (error) {
           clearTimeout(timer);
+          cleanup();
           pending.delete(request.id);
           reject(error instanceof Error ? error : new Error(String(error)));
         }
