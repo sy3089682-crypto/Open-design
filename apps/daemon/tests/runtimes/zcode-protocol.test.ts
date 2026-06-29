@@ -95,4 +95,154 @@ describe('createZcodeProtocolClient', () => {
       'zcode app-server exited before responding. stderr: boom',
     );
   });
+
+  it('dispatches async notification frames (no pending id) to registered listeners', async () => {
+    const child = createFakeChild();
+    const client = createZcodeProtocolClient(child);
+    clients.push(client);
+
+    const received = new Promise<Record<string, unknown>>((resolve) =>
+      client.onNotification(resolve),
+    );
+
+    child.stdout?.write(
+      `${JSON.stringify({
+        method: 'session/event',
+        params: { seq: 1, payload: { kind: 'text_delta', delta: 'hi' } },
+      })}\n`,
+    );
+
+    await expect(received).resolves.toMatchObject({
+      method: 'session/event',
+      params: { payload: { kind: 'text_delta', delta: 'hi' } },
+    });
+  });
+
+  it('delivers server→client request frames (method + non-pending id) to listeners', async () => {
+    const child = createFakeChild();
+    const client = createZcodeProtocolClient(child);
+    clients.push(client);
+
+    const received = new Promise<Record<string, unknown>>((resolve) =>
+      client.onNotification(resolve),
+    );
+
+    child.stdout?.write(
+      `${JSON.stringify({
+        id: 'srv-1',
+        method: 'interaction/requestProviderRuntimeHeaders',
+        params: { requestId: 'r1' },
+      })}\n`,
+    );
+
+    await expect(received).resolves.toMatchObject({
+      id: 'srv-1',
+      method: 'interaction/requestProviderRuntimeHeaders',
+    });
+  });
+
+  it('routes id-matched responses to requests, never to notification listeners', async () => {
+    const child = createFakeChild();
+    const client = createZcodeProtocolClient(child);
+    clients.push(client);
+
+    const notifications: Array<Record<string, unknown>> = [];
+    client.onNotification((frame) => notifications.push(frame));
+
+    const pending = client.request({
+      id: 'req-x',
+      method: 'session/list',
+      params: {},
+    });
+
+    child.stdout?.write(
+      `${JSON.stringify({ method: 'state.updated', params: { reason: 'prompt_started' } })}\n`,
+    );
+    child.stdout?.write(`${JSON.stringify({ id: 'req-x', result: { sessions: [] } })}\n`);
+
+    await expect(pending).resolves.toMatchObject({ id: 'req-x' });
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]).toMatchObject({ method: 'state.updated' });
+  });
+
+  it('stops delivering notifications after unsubscribe and after dispose', async () => {
+    const child = createFakeChild();
+    const client = createZcodeProtocolClient(child);
+    clients.push(client);
+
+    const afterUnsub: Array<Record<string, unknown>> = [];
+    const unsubscribe = client.onNotification((frame) => afterUnsub.push(frame));
+    unsubscribe();
+
+    child.stdout?.write(`${JSON.stringify({ method: 'session/event', params: { seq: 1 } })}\n`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(afterUnsub).toHaveLength(0);
+
+    const afterDispose: Array<Record<string, unknown>> = [];
+    client.onNotification((frame) => afterDispose.push(frame));
+    client.dispose();
+
+    child.stdout?.write(`${JSON.stringify({ method: 'session/event', params: { seq: 2 } })}\n`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(afterDispose).toHaveLength(0);
+  });
+
+  it('respond writes an { id, result } answer frame to stdin', async () => {
+    const child = createFakeChild();
+    const client = createZcodeProtocolClient(child);
+    clients.push(client);
+
+    let stdinPayload = '';
+    child.stdin?.on('data', (chunk) => {
+      stdinPayload += String(chunk);
+    });
+
+    client.respond('srv-1', { headersApplied: true });
+
+    expect(stdinPayload).toBe(
+      `${JSON.stringify({ id: 'srv-1', result: { headersApplied: true } })}\n`,
+    );
+  });
+
+  it('answers a server→client request received via onNotification', async () => {
+    const child = createFakeChild();
+    const client = createZcodeProtocolClient(child);
+    clients.push(client);
+
+    let stdinPayload = '';
+    child.stdin?.on('data', (chunk) => {
+      stdinPayload += String(chunk);
+    });
+
+    client.onNotification((frame) => {
+      if (frame.method === 'interaction/requestProviderRuntimeHeaders') {
+        client.respond(String(frame.id), { headersApplied: true });
+      }
+    });
+
+    child.stdout?.write(
+      `${JSON.stringify({
+        id: 'srv-9',
+        method: 'interaction/requestProviderRuntimeHeaders',
+        params: { requestId: 'r9' },
+      })}\n`,
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(stdinPayload).toBe(
+      `${JSON.stringify({ id: 'srv-9', result: { headersApplied: true } })}\n`,
+    );
+  });
+
+  it('respond throws after dispose', () => {
+    const child = createFakeChild();
+    const client = createZcodeProtocolClient(child);
+    clients.push(client);
+
+    client.dispose();
+
+    expect(() => client.respond('srv-1', { headersApplied: true })).toThrow(
+      'zcode protocol client already disposed',
+    );
+  });
 });

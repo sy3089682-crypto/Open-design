@@ -16,6 +16,15 @@ type PendingRequest = {
   timer: ReturnType<typeof setTimeout>;
 };
 
+/**
+ * Receives any stdout frame that is NOT a response to one of our own requests:
+ * async notifications (`session/event`, `state.updated`) and server→client
+ * requests (`method` + a non-pending `id`, e.g.
+ * `interaction/requestProviderRuntimeHeaders`). The consumer decides how to map
+ * or answer each frame; the transport stays agnostic.
+ */
+export type ZcodeNotificationListener = (frame: ZcodeProtocolResponse) => void;
+
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -26,9 +35,28 @@ function errorMessageFromPayload(error: JsonRecord): string {
 
 export function createZcodeProtocolClient(child: ChildProcess) {
   const pending = new Map<string, PendingRequest>();
+  const notificationListeners = new Set<ZcodeNotificationListener>();
   let disposed = false;
   let stdoutBuffer = '';
   let stderrTail = '';
+
+  const dispatchNotification = (frame: ZcodeProtocolResponse) => {
+    for (const listener of notificationListeners) {
+      try {
+        listener(frame);
+      } catch {
+        // A listener throwing must not break stdout parsing for the others.
+      }
+    }
+  };
+
+  const writeFrame = (frame: JsonRecord): void => {
+    const stdin = child.stdin;
+    if (!stdin) {
+      throw new Error('zcode app-server stdin is not available');
+    }
+    stdin.write(`${JSON.stringify(frame)}\n`);
+  };
 
   child.stdout?.setEncoding('utf8');
   child.stderr?.setEncoding('utf8');
@@ -57,22 +85,34 @@ export function createZcodeProtocolClient(child: ChildProcess) {
         continue;
       }
       if (!isRecord(parsed)) continue;
-      if (typeof parsed.id !== 'string') continue;
 
-      const match = pending.get(parsed.id);
-      if (!match) continue;
-
-      clearTimeout(match.timer);
-      pending.delete(parsed.id);
-
-      if (isRecord(parsed.error)) {
-        match.reject(
-          new Error(`zcode app-server returned error: ${errorMessageFromPayload(parsed.error)}`),
-        );
-        continue;
+      // A response to one of our own requests carries a string `id` that matches
+      // a pending entry. Route it back to the awaiting request.
+      const id = parsed.id;
+      if (typeof id === 'string') {
+        const match = pending.get(id);
+        if (match) {
+          clearTimeout(match.timer);
+          pending.delete(id);
+          if (isRecord(parsed.error)) {
+            match.reject(
+              new Error(
+                `zcode app-server returned error: ${errorMessageFromPayload(parsed.error)}`,
+              ),
+            );
+          } else {
+            match.resolve(parsed);
+          }
+          continue;
+        }
       }
 
-      match.resolve(parsed);
+      // Everything else with a `method` is an async notification or a
+      // server→client request. Surface it to notification listeners; stray
+      // responses with an unknown id (no method) are dropped as before.
+      if (typeof parsed.method === 'string') {
+        dispatchNotification(parsed);
+      }
     }
   };
 
@@ -125,6 +165,30 @@ export function createZcodeProtocolClient(child: ChildProcess) {
       });
     },
 
+    /**
+     * Subscribe to async notification frames and server→client requests.
+     * Returns an unsubscribe function. Listeners are dropped on `dispose()`.
+     */
+    onNotification(listener: ZcodeNotificationListener): () => void {
+      notificationListeners.add(listener);
+      return () => {
+        notificationListeners.delete(listener);
+      };
+    },
+
+    /**
+     * Answer a server→client request (surfaced via `onNotification`) by writing
+     * an `{ id, result }` frame back to the app-server. For these requests the
+     * "failure" case is encoded inside `result` (e.g.
+     * `{ headersApplied: false, errorMessage }`), not a JSON-RPC error frame.
+     */
+    respond(id: string, result: JsonRecord): void {
+      if (disposed) {
+        throw new Error('zcode protocol client already disposed');
+      }
+      writeFrame({ id, result });
+    },
+
     dispose(): void {
       if (disposed) return;
       disposed = true;
@@ -132,6 +196,7 @@ export function createZcodeProtocolClient(child: ChildProcess) {
       child.stderr?.off('data', onStderr);
       child.off('error', onError);
       child.off('close', onClose);
+      notificationListeners.clear();
       rejectPending(new Error('zcode protocol client disposed'));
     },
   };
