@@ -293,6 +293,9 @@ import {
 import { narrowProjectCritiqueOverride } from './critique/spawn-inputs.js';
 import { createCopilotStreamHandler } from './copilot-stream.js';
 import { createJsonEventStreamHandler } from './runtimes/json-event-stream.js';
+import { resolveZcodeSavedProvider } from './runtimes/zcode-config.js';
+import { createZcodeProtocolClient } from './runtimes/zcode-protocol.js';
+import { startZcodeProtocolTurn } from './runtimes/zcode-session.js';
 import {
   antigravityAuthGuidance,
   antigravityQuotaGuidance,
@@ -7143,6 +7146,8 @@ export async function startServer({
 
     let child;
     let acpSession = null;
+    let zcodeProtocolClient = null;
+    let zcodeTurn = null;
     let writePromptToChildStdin = false;
     let spawnedAgentEnv = null;
     let agentStdoutTail = '';
@@ -7164,7 +7169,7 @@ export async function startServer({
       // Prompt delivery via stdin is now the universal default. This bypasses
       // both the cmd.exe 8KB limit and the CreateProcess 32KB limit.
       const stdinMode =
-        def.promptViaStdin || def.streamFormat === 'acp-json-rpc'
+        def.promptViaStdin || def.streamFormat === 'acp-json-rpc' || def.streamFormat === 'zcode-protocol'
           ? 'pipe'
           : 'ignore';
       const env = applyAgentLaunchEnv({
@@ -7272,7 +7277,7 @@ export async function startServer({
           releaseOnce();
         });
       }
-      if (def.promptViaStdin && child.stdin && def.streamFormat !== 'pi-rpc') {
+      if ((def.promptViaStdin || def.streamFormat === 'zcode-protocol') && child.stdin && def.streamFormat !== 'pi-rpc') {
         // EPIPE from a fast-exiting CLI (bad auth, missing model, exit on
         // launch) would otherwise surface as an unhandled stream error and
         // crash the daemon. Swallow it — the regular exit/close handlers
@@ -7293,7 +7298,7 @@ export async function startServer({
             );
           }
         });
-        writePromptToChildStdin = true;
+        writePromptToChildStdin = Boolean(def.promptViaStdin);
       }
     } catch (err) {
       cleanupPromptFile();
@@ -8124,6 +8129,53 @@ export async function startServer({
         },
         ...(acpStageTimeoutMs !== undefined ? { stageTimeoutMs: acpStageTimeoutMs } : {}),
       });
+    } else if (def.streamFormat === 'zcode-protocol') {
+      trackingSubstantiveOutput = true;
+      const zcodeAbort = new AbortController();
+      child.once('close', () => zcodeAbort.abort(new Error('zcode app-server closed')));
+      zcodeProtocolClient = createZcodeProtocolClient(child);
+      try {
+        const zcodeModel =
+          typeof safeModel === 'string' && safeModel.trim() && safeModel !== 'default'
+            ? safeModel
+            : null;
+        const providerSelection = resolveZcodeSavedProvider({ modelId: zcodeModel });
+        zcodeTurn = await startZcodeProtocolTurn({
+          client: zcodeProtocolClient,
+          cwd: effectiveCwd,
+          mode: 'yolo',
+          onEvent: (ev) => {
+            sendAgentEvent(ev);
+            if (ev?.type !== 'status') return;
+            if (ev.label === 'completed') {
+              run.turnCompletedCleanly = true;
+            }
+            if (ev.label === 'completed' || ev.label === 'failed') {
+              zcodeTurn?.unsubscribe?.();
+              zcodeProtocolClient?.dispose?.();
+              if (child && !child.killed) design.runs.signalChild(run, 'SIGTERM');
+              scheduleForcedChildShutdown();
+            }
+          },
+          prompt: composed,
+          providerSelection,
+          signal: zcodeAbort.signal,
+        });
+      } catch (error) {
+        if (!agentStreamError) {
+          flushVisibleAgentStderr();
+          agentStreamError = error instanceof Error ? error.message : String(error);
+          clearInactivityWatchdog();
+          send('error', createSseErrorPayload(
+            'AGENT_AUTH_REQUIRED',
+            agentStreamError,
+            { retryable: true },
+          ));
+        }
+        zcodeProtocolClient?.dispose?.();
+        if (child && !child.killed) design.runs.signalChild(run, 'SIGTERM');
+        scheduleForcedChildShutdown();
+      }
     } else if (def.streamFormat === 'json-event-stream') {
       // Pipe through sendAgentEvent so the OpenCode `type:'error'` frame
       // (now emitted as a real error event by json-event-stream.ts after
@@ -8622,6 +8674,8 @@ export async function startServer({
         if (agentLogFilePath) {
           fs.promises.unlink(agentLogFilePath).catch(() => {});
         }
+        zcodeTurn?.unsubscribe?.();
+        zcodeProtocolClient?.dispose?.();
         cleanupPromptFile();
       }
     });
