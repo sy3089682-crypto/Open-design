@@ -2283,6 +2283,15 @@ process.exit(0);
     );
 
     const previousTracePath = process.env.OD_ZCODE_FAKE_TRACE_PATH;
+    const configResponse = await fetch(`${baseUrl}/api/app-config`);
+    const previousConfig = await configResponse.json() as { config?: { agentCliEnv?: unknown } };
+    const hadPreviousAgentCliEnv = Object.prototype.hasOwnProperty.call(previousConfig.config ?? {}, 'agentCliEnv');
+    const previousAgentCliEnv = previousConfig.config?.agentCliEnv;
+    await fetch(`${baseUrl}/api/app-config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentCliEnv: {} }),
+    });
     process.env.HOME = zcodeHome;
     process.env.USERPROFILE = zcodeHome;
     process.env.OD_ZCODE_FAKE_TRACE_PATH = tracePath;
@@ -2485,6 +2494,13 @@ setInterval(() => {}, 1000);
       } else {
         process.env.OD_ZCODE_FAKE_TRACE_PATH = previousTracePath;
       }
+      await fetch(`${baseUrl}/api/app-config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agentCliEnv: hadPreviousAgentCliEnv ? previousAgentCliEnv : {},
+        }),
+      });
     }
   });
 

@@ -5795,7 +5795,8 @@ export async function startServer({
     const agentSupportsSessionResume =
       def.resumesSessionViaCli === true ||
       def.streamFormat === 'pi-rpc' ||
-      def.resumesSessionViaAcpLoad === true;
+      def.resumesSessionViaAcpLoad === true ||
+      def.streamFormat === 'zcode-protocol';
     // Capture-style adapters (codex) mint their OWN session id and report it on
     // the stream; the daemon captures it here and persists THAT as the resume
     // handle instead of `agentResumeCtx.newSessionId` (which such CLIs ignore).
@@ -6818,7 +6819,7 @@ export async function startServer({
     }
 
     let persistDeliveredAgentSessionState = () => {};
-    if (def.resumesSessionViaCli === true && run.conversationId) {
+    if ((def.resumesSessionViaCli === true || def.streamFormat === 'zcode-protocol') && run.conversationId) {
       let persisted = false;
       persistDeliveredAgentSessionState = () => {
         if (persisted) return;
@@ -6829,9 +6830,11 @@ export async function startServer({
         // capture-style run that never reported an id (CLI died before
         // `thread.started`) leaves nothing to resume — correct, the next turn
         // starts fresh and re-seeds the transcript.
-        const createTurnSessionId = agentCapturesSessionId
-          ? capturedSessionId
-          : agentResumeCtx.newSessionId;
+        const createTurnSessionId = def.streamFormat === 'zcode-protocol'
+          ? zcodeTurn?.sessionId
+          : agentCapturesSessionId
+            ? capturedSessionId
+            : agentResumeCtx.newSessionId;
         if (!agentResumeCtx.isResuming && createTurnSessionId) {
           upsertAgentSession(db, {
             conversationId: run.conversationId,
@@ -8159,6 +8162,7 @@ export async function startServer({
           },
           prompt: composed,
           providerSelection,
+          resumeSessionId: agentResumeCtx.resumeSessionId,
           signal: zcodeAbort.signal,
         });
       } catch (error) {

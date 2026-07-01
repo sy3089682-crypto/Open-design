@@ -135,6 +135,35 @@ describe('startZcodeProtocolTurn', () => {
     expect(events).toEqual([{ type: 'status', label: 'running' }]);
   });
 
+  it('reuses an existing session id without creating a fresh session', async () => {
+    const client = new FakeZcodeClient();
+
+    const started = await startZcodeProtocolTurn({
+      client,
+      cwd: '/tmp/open-design-project',
+      mode: 'yolo',
+      onEvent: () => undefined,
+      prompt: 'follow-up',
+      providerSelection,
+      resumeSessionId: 'sess_existing',
+    });
+
+    expect(started.sessionId).toBe('sess_existing');
+    expect(client.requests.map((request) => request.method)).toEqual([
+      'workspace/upsertModelProvider',
+      'workspace/setDefaultModel',
+      'session/setMode',
+      'session/subscribe',
+      'session/send',
+    ]);
+    expect(requestAt(client, 2).params).toEqual({ sessionId: 'sess_existing', mode: 'yolo' });
+    expect(requestAt(client, 3).params).toEqual({
+      sessionId: 'sess_existing',
+      deliveryKind: 'desktop-continuous',
+    });
+    expect(requestAt(client, 4).params).toEqual({ sessionId: 'sess_existing', content: 'follow-up' });
+  });
+
   it('unsubscribes notifications when setup fails', async () => {
     const client = new FakeZcodeClient();
     client.request = async (request: ZcodeProtocolRequest) => {

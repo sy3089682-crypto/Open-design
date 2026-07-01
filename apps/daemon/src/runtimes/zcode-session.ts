@@ -30,6 +30,7 @@ export type StartZcodeProtocolTurnOptions = {
   prompt: string;
   providerSelection: ZcodeSavedProviderSelection;
   requestTimeoutMs?: number;
+  resumeSessionId?: string | null;
   signal?: AbortSignal;
   workspaceKey?: string;
 };
@@ -79,6 +80,7 @@ export async function startZcodeProtocolTurn({
   prompt,
   providerSelection,
   requestTimeoutMs,
+  resumeSessionId,
   signal,
   workspaceKey,
 }: StartZcodeProtocolTurnOptions): Promise<StartedZcodeProtocolTurn> {
@@ -113,8 +115,10 @@ export async function startZcodeProtocolTurn({
       workspace,
       model: providerSelection.model,
     });
-    const createResponse = await request('session/create', { workspace });
-    const sessionId = sessionIdFromCreateResponse(createResponse);
+    const trimmedResumeSessionId = resumeSessionId?.trim() || null;
+    const sessionId = trimmedResumeSessionId ?? sessionIdFromCreateResponse(
+      await request('session/create', { workspace }),
+    );
 
     if (mode?.trim()) {
       await request('session/setMode', { sessionId, mode: mode.trim() });
