@@ -8143,6 +8143,7 @@ export async function startServer({
             ? safeModel
             : null;
         const providerSelection = resolveZcodeSavedProvider({ modelId: zcodeModel });
+        const zcodeResumeSessionId = agentResumeCtx.resumeSessionId?.trim() || null;
         zcodeTurn = await startZcodeProtocolTurn({
           client: zcodeProtocolClient,
           cwd: effectiveCwd,
@@ -8162,9 +8163,12 @@ export async function startServer({
           },
           prompt: composed,
           providerSelection,
-          resumeSessionId: agentResumeCtx.resumeSessionId,
+          resumeSessionId: zcodeResumeSessionId,
           signal: zcodeAbort.signal,
         });
+        console.log(
+          `[zcode] session action=${zcodeResumeSessionId ? 'resume' : 'create'} sessionId=${zcodeTurn.sessionId} runId=${run.id} conversationId=${run.conversationId ?? 'none'} model=${zcodeModel ?? 'default'}`,
+        );
       } catch (error) {
         if (!agentStreamError) {
           flushVisibleAgentStderr();

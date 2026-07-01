@@ -22,6 +22,12 @@ class FakeZcodeClient implements ZcodeProtocolClientLike {
     if (request.method === 'session/create') {
       return { id: request.id, result: { session: { sessionId: 'sess_123' } } };
     }
+    if (request.method === 'session/resume') {
+      return {
+        id: request.id,
+        result: { session: { sessionId: String(request.params.sessionId ?? '') } },
+      };
+    }
     return { id: request.id, result: { ok: true } };
   }
 
@@ -135,7 +141,7 @@ describe('startZcodeProtocolTurn', () => {
     expect(events).toEqual([{ type: 'status', label: 'running' }]);
   });
 
-  it('reuses an existing session id without creating a fresh session', async () => {
+  it('resumes an existing session id without creating a fresh session', async () => {
     const client = new FakeZcodeClient();
 
     const started = await startZcodeProtocolTurn({
@@ -152,16 +158,24 @@ describe('startZcodeProtocolTurn', () => {
     expect(client.requests.map((request) => request.method)).toEqual([
       'workspace/upsertModelProvider',
       'workspace/setDefaultModel',
+      'session/resume',
       'session/setMode',
       'session/subscribe',
       'session/send',
     ]);
-    expect(requestAt(client, 2).params).toEqual({ sessionId: 'sess_existing', mode: 'yolo' });
-    expect(requestAt(client, 3).params).toEqual({
+    expect(requestAt(client, 2).params).toEqual({
+      sessionId: 'sess_existing',
+      workspace: {
+        workspacePath: '/tmp/open-design-project',
+        workspaceKey: 'od-open-design-project',
+      },
+    });
+    expect(requestAt(client, 3).params).toEqual({ sessionId: 'sess_existing', mode: 'yolo' });
+    expect(requestAt(client, 4).params).toEqual({
       sessionId: 'sess_existing',
       deliveryKind: 'desktop-continuous',
     });
-    expect(requestAt(client, 4).params).toEqual({ sessionId: 'sess_existing', content: 'follow-up' });
+    expect(requestAt(client, 5).params).toEqual({ sessionId: 'sess_existing', content: 'follow-up' });
   });
 
   it('unsubscribes notifications when setup fails', async () => {

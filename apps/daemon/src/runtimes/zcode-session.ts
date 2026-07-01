@@ -116,9 +116,14 @@ export async function startZcodeProtocolTurn({
       model: providerSelection.model,
     });
     const trimmedResumeSessionId = resumeSessionId?.trim() || null;
-    const sessionId = trimmedResumeSessionId ?? sessionIdFromCreateResponse(
-      await request('session/create', { workspace }),
-    );
+    const sessionId = trimmedResumeSessionId
+      ? sessionIdFromCreateResponse(
+          await request('session/resume', {
+            sessionId: trimmedResumeSessionId,
+            workspace,
+          }),
+        )
+      : sessionIdFromCreateResponse(await request('session/create', { workspace }));
 
     if (mode?.trim()) {
       await request('session/setMode', { sessionId, mode: mode.trim() });
