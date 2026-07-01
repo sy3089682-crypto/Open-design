@@ -983,6 +983,76 @@ test('detectAgents finds zcode via ZCODE_BIN override', async () => {
   }
 });
 
+test('detectAgents surfaces ZCode saved provider models for the Settings picker', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'od-zcode-model-detect-'));
+  try {
+    await withEnvSnapshot(['PATH', 'OD_AGENT_HOME', 'ZCODE_BIN', 'HOME', 'USERPROFILE'], async () => {
+      const bin = join(dir, process.platform === 'win32' ? 'zcode.cmd' : 'zcode');
+      if (process.platform === 'win32') {
+        writeFileSync(
+          bin,
+          '@echo off\r\nif "%~1"=="--version" echo zcode 0.14.9& exit /b 0\r\nexit /b 0\r\n',
+        );
+      } else {
+        writeFileSync(
+          bin,
+          '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "zcode 0.14.9"; exit 0; fi\nexit 0\n',
+        );
+        chmodSync(bin, 0o755);
+      }
+      const home = join(dir, 'home');
+      mkdirSync(join(home, '.zcode', 'v2'), { recursive: true });
+      writeFileSync(
+        join(home, '.zcode', 'v2', 'config.json'),
+        JSON.stringify({
+          provider: {
+            'builtin:bigmodel': {
+              options: { apiKey: 'saved-zcode-key' },
+              models: {
+                'GLM-5.2': {},
+                'GLM-5.2-Air': {},
+              },
+            },
+          },
+        }),
+      );
+      writeFileSync(
+        join(home, '.zcode', 'v2', 'bots-model-cache.v2.json'),
+        JSON.stringify({
+          providers: [
+            {
+              id: 'builtin:bigmodel',
+              models: [
+                { id: 'GLM-5.2' },
+                { id: 'GLM-5.2-Air', name: 'glm-5.2-air' },
+              ],
+            },
+          ],
+        }),
+      );
+      process.env.PATH = '';
+      process.env.HOME = home;
+      process.env.USERPROFILE = home;
+      process.env.OD_AGENT_HOME = join(dir, 'empty-home');
+      delete process.env.ZCODE_BIN;
+
+      const agents = await detectAgents({
+        zcode: { ZCODE_BIN: bin },
+      });
+
+      const detected = agents.find((agent) => agent.id === 'zcode');
+      assert.equal(detected?.available, true);
+      assert.equal(detected?.modelsSource, 'live');
+      assert.deepEqual(detected?.models, [
+        { id: 'glm-5.2', label: 'GLM-5.2' },
+        { id: 'glm-5.2-air', label: 'GLM-5.2-Air' },
+      ]);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('detectAgents marks Cursor Agent auth ok when cursor-agent status succeeds', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'od-cursor-auth-ok-'));
   try {

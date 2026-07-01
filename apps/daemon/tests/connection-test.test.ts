@@ -157,6 +157,46 @@ async function withFakeZcode<T>(script: string, run: () => Promise<T>): Promise<
   return withFakeAgent('zcode', script, run);
 }
 
+async function withFakeZcodeSavedConfig<T>(run: (tracePath: string) => Promise<T>): Promise<T> {
+  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'od-conn-test-zcode-home-'));
+  const oldHome = process.env.HOME;
+  const oldUserProfile = process.env.USERPROFILE;
+  const oldTracePath = process.env.OD_ZCODE_FAKE_TRACE_PATH;
+  const tracePath = path.join(home, 'trace.jsonl');
+  try {
+    await fsp.mkdir(path.join(home, '.zcode', 'v2'), { recursive: true });
+    await fsp.writeFile(
+      path.join(home, '.zcode', 'v2', 'config.json'),
+      JSON.stringify({
+        provider: {
+          'builtin:bigmodel': {
+            kind: 'anthropic',
+            source: 'custom',
+            options: {
+              apiKey: 'fake-zcode-api-key',
+              baseURL: 'https://open.bigmodel.cn/api/anthropic',
+            },
+            models: { 'GLM-5.2': {} },
+          },
+        },
+      }),
+      'utf8',
+    );
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    process.env.OD_ZCODE_FAKE_TRACE_PATH = tracePath;
+    return await run(tracePath);
+  } finally {
+    if (oldHome === undefined) delete process.env.HOME;
+    else process.env.HOME = oldHome;
+    if (oldUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = oldUserProfile;
+    if (oldTracePath === undefined) delete process.env.OD_ZCODE_FAKE_TRACE_PATH;
+    else process.env.OD_ZCODE_FAKE_TRACE_PATH = oldTracePath;
+    await fsp.rm(home, { recursive: true, force: true });
+  }
+}
+
 async function waitForFile(file: string, timeoutMs = 5_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -2127,9 +2167,12 @@ setImmediate(() => process.exit(0));
     );
   });
 
-  it('reports success for a fake ZCode app-server session/list probe', async () => {
-    await withFakeZcode(
-      `
+  it('reports success for a fake ZCode app-server model availability probe after text starts', async () => {
+    await withFakeZcodeSavedConfig(async (tracePath) =>
+      withFakeZcode(
+        `
+const fs = require('node:fs');
+
 if (process.argv[2] === '--version') {
   console.log('zcode 0.14.9');
   process.exit(0);
@@ -2137,6 +2180,17 @@ if (process.argv[2] === '--version') {
 if (process.argv[2] !== 'app-server') {
   console.error('unexpected args: ' + process.argv.slice(2).join(' '));
   process.exit(1);
+}
+
+const tracePath = process.env.OD_ZCODE_FAKE_TRACE_PATH;
+function trace(entry) {
+  if (tracePath) fs.appendFileSync(tracePath, JSON.stringify(entry) + '\\n');
+}
+function send(frame) {
+  process.stdout.write(JSON.stringify(frame) + '\\n');
+}
+function respond(id, result) {
+  send({ id, result });
 }
 
 let input = '';
@@ -2149,14 +2203,57 @@ process.stdin.on('data', (chunk) => {
     const trimmed = line.trim();
     if (!trimmed) continue;
     const request = JSON.parse(trimmed);
-    if (request.method === 'session/list') {
-      console.log(JSON.stringify({
-        id: request.id,
-        result: { sessions: [] },
-      }));
+    if (!request.method) continue;
+    trace({ method: request.method, params: request.params });
+    switch (request.method) {
+      case 'workspace/upsertModelProvider':
+      case 'workspace/setDefaultModel':
+        respond(request.id, { ok: true });
+        break;
+      case 'session/create':
+        respond(request.id, { session: { sessionId: 'sess-health-check' } });
+        break;
+      case 'session/subscribe':
+        respond(request.id, {
+          eventSeq: 0,
+          events: [],
+          sessionId: request.params.sessionId,
+        });
+        break;
+      case 'session/send':
+        respond(request.id, {
+          accepted: true,
+          sessionId: request.params.sessionId,
+          stateRevision: 1,
+        });
+        setTimeout(() => {
+          send({
+            method: 'state.updated',
+            params: {
+              reason: 'prompt_started',
+              sessionId: request.params.sessionId,
+              revision: 2,
+              scope: 'session',
+              patch: {},
+            },
+          });
+          send({
+            method: 'session/event',
+            params: {
+              seq: 1,
+              sessionId: request.params.sessionId,
+              payload: { kind: 'text_delta', delta: 'ok' },
+            },
+          });
+        }, 10);
+        break;
+      default:
+        send({ id: request.id, error: { message: 'unexpected method ' + request.method } });
     }
   }
 });
+process.on('SIGTERM', () => process.exit(0));
+setInterval(() => {}, 1000);
 `,
       async () => {
         const result = await testAgentConnection({ agentId: 'zcode' });
@@ -2164,9 +2261,99 @@ process.stdin.on('data', (chunk) => {
           ok: true,
           kind: 'success',
           agentName: 'ZCode',
-          sample: 'session/list ok',
+          sample: 'ok',
         });
+        const trace = (await fsp.readFile(tracePath, 'utf8'))
+          .trim()
+          .split('\n')
+          .map((line) => JSON.parse(line) as { method?: string });
+        expect(trace.map((entry) => entry.method).filter(Boolean)).toEqual([
+          'workspace/upsertModelProvider',
+          'workspace/setDefaultModel',
+          'session/create',
+          'session/subscribe',
+          'session/send',
+        ]);
       },
+      ),
+    );
+  });
+
+  it('classifies ZCode balance/resource-package failures as rate_limited', async () => {
+    await withFakeZcodeSavedConfig(async () =>
+      withFakeZcode(
+        `
+if (process.argv[2] === '--version') {
+  console.log('zcode 0.14.9');
+  process.exit(0);
+}
+if (process.argv[2] !== 'app-server') process.exit(1);
+
+function send(frame) {
+  process.stdout.write(JSON.stringify(frame) + '\\n');
+}
+function respond(id, result) {
+  send({ id, result });
+}
+
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  input += chunk;
+  const lines = input.split('\\n');
+  input = lines.pop() || '';
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const request = JSON.parse(trimmed);
+    switch (request.method) {
+      case 'workspace/upsertModelProvider':
+      case 'workspace/setDefaultModel':
+        respond(request.id, { ok: true });
+        break;
+      case 'session/create':
+        respond(request.id, { session: { sessionId: 'sess-balance-check' } });
+        break;
+      case 'session/subscribe':
+        respond(request.id, { eventSeq: 0, events: [], sessionId: request.params.sessionId });
+        break;
+      case 'session/send':
+        respond(request.id, { accepted: true, sessionId: request.params.sessionId, stateRevision: 1 });
+        setTimeout(() => {
+          send({
+            method: 'session/event',
+            params: {
+              seq: 1,
+              sessionId: request.params.sessionId,
+              payload: {
+                error: {
+                  message: '[1113][余额不足或无可用资源包,请充值。][req-1]',
+                  detail: 'provider=builtin:bigmodel provider_code=1113 model=glm-5.2 reason=unknown',
+                },
+              },
+            },
+          });
+        }, 10);
+        break;
+      default:
+        send({ id: request.id, error: { message: 'unexpected method ' + request.method } });
+    }
+  }
+});
+process.on('SIGTERM', () => process.exit(0));
+setInterval(() => {}, 1000);
+`,
+      async () => {
+        const result = await testAgentConnection({ agentId: 'zcode', model: 'glm-5.2' });
+        expect(result).toMatchObject({
+          ok: false,
+          kind: 'rate_limited',
+          agentName: 'ZCode',
+          model: 'glm-5.2',
+        });
+        expect(result.detail).toContain('余额不足');
+      },
+      ),
     );
   });
 

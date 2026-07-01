@@ -1,4 +1,5 @@
 import { DEFAULT_MODEL_OPTION } from './shared.js';
+import { listZcodeSavedModels } from '../zcode-config.js';
 import type { RuntimeAgentDef } from '../types.js';
 
 export const zcodeAgentDef = {
@@ -15,6 +16,10 @@ export const zcodeAgentDef = {
     fallbackModels: [
       DEFAULT_MODEL_OPTION,
     ],
+    fetchModels: async (_resolvedBin, env) => {
+      const homeDir = env.HOME || env.USERPROFILE;
+      return listZcodeSavedModels({ ...(homeDir ? { homeDir } : {}) });
+    },
     // Unlike prompt-style runtimes such as `kimi --prompt`, ZCode's viable
     // integration path is its long-lived stdio protocol server:
     //

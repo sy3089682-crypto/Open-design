@@ -41,6 +41,8 @@ import { diagnoseClaudeCliFailure } from './claude-diagnostics.js';
 import { createCopilotStreamHandler } from './copilot-stream.js';
 import { createJsonEventStreamHandler } from './runtimes/json-event-stream.js';
 import { createZcodeProtocolClient } from './runtimes/zcode-protocol.js';
+import { resolveZcodeSavedProvider } from './runtimes/zcode-config.js';
+import { startZcodeProtocolTurn } from './runtimes/zcode-session.js';
 import { agentCliEnvForAgent, validateAgentCliEnv } from './app-config.js';
 import {
   classifyAgentAuthFailure,
@@ -709,6 +711,10 @@ function isLikelyModelErrorText(text: string): boolean {
   );
 }
 
+function isLikelyRateLimitOrQuotaText(text: string): boolean {
+  return /(?:rate[_ -]?limit|quota|billing|credit|insufficient balance|余额不足|资源包|请充值)/i.test(text);
+}
+
 function isLikelyAuthErrorText(text: string): boolean {
   return /(?:api[_ -]?key|x-goog-api-key|unauthorized|unauthenticated|permission denied|invalid credentials|authentication credentials|access denied|invalid key)/i.test(
     text,
@@ -819,7 +825,7 @@ function statusToKind(status: number, detailText = ''): ConnectionTestKind {
       ? 'not_found_model'
       : 'invalid_base_url';
   }
-  if (status === 429) return 'rate_limited';
+  if (status === 429 || isLikelyRateLimitOrQuotaText(detailText)) return 'rate_limited';
   if (status >= 500) return 'upstream_unavailable';
   return 'unknown';
 }
@@ -1952,6 +1958,24 @@ async function testAgentConnectionInternal(
     const latencyMs = Date.now() - start;
     const rawSample = truncateSample(text);
     const sample = redactSecrets(rawSample);
+    if (rawSample && isLikelyRateLimitOrQuotaText(rawSample)) {
+      const detail = redactSecrets(smokeFailureDetail(rawSample));
+      console.warn(
+        `[test:agent] ${def.name} → rate_limited: ${detail}`,
+      );
+      return {
+        ok: false,
+        kind: 'rate_limited',
+        latencyMs,
+        model,
+        agentName: def.name,
+        detail,
+        diagnostics: buildDiagnostics({
+          phase: 'output_parse',
+          ...(exit ? { exitCode: exit.code, signal: exit.signal } : {}),
+        }),
+      };
+    }
     if (rawSample && isLikelyModelErrorText(rawSample)) {
       const detail = redactSecrets(smokeFailureDetail(rawSample));
       console.warn(
@@ -2015,6 +2039,20 @@ async function testAgentConnectionInternal(
         agentName: def.name,
         detail: auth.message ?? cursorAuthGuidance(),
         diagnostics: buildDiagnostics(),
+      };
+    }
+    if (detail && isLikelyRateLimitOrQuotaText(detail)) {
+      console.warn(
+        `[test:agent] ${def.name} → rate_limited: ${detail}`,
+      );
+      return {
+        ok: false,
+        kind: 'rate_limited',
+        latencyMs,
+        model,
+        agentName: def.name,
+        detail,
+        diagnostics: buildDiagnostics({ phase: 'output_parse' }),
       };
     }
     if (detail && isLikelyModelErrorText(detail)) {
@@ -2203,15 +2241,67 @@ async function testAgentConnectionInternal(
       phase = 'connection_smoke_test';
 
       const zcode = createZcodeProtocolClient(child);
+      const zcodeTurnCleanups: Array<() => void> = [];
       try {
+        const providerSelection = resolveZcodeSavedProvider({ modelId: input.model ?? null });
+        let sample = '';
+        const modelAvailability = new Promise<string>((resolve, reject) => {
+          let sawTerminalStatus = false;
+          const rejectOnce = (error: Error) => {
+            if (sawTerminalStatus) return;
+            sawTerminalStatus = true;
+            reject(error);
+          };
+          const resolveOnce = (text: string) => {
+            if (sawTerminalStatus) return;
+            sawTerminalStatus = true;
+            resolve(text);
+          };
+          void startZcodeProtocolTurn({
+            client: zcode,
+            cwd: tempDir,
+            mode: null,
+            prompt: SMOKE_PROMPT,
+            providerSelection,
+            requestTimeoutMs: agentTimeoutMs(),
+            ...(input.signal ? { signal: input.signal } : {}),
+            onEvent: (event) => {
+              if (event.type === 'text_delta' && typeof event.delta === 'string') {
+                sample += event.delta;
+                const text = sample.trim();
+                if (text) resolveOnce(text);
+                return;
+              }
+              if (event.type === 'error') {
+                const message = typeof event.message === 'string'
+                  ? event.message
+                  : 'ZCode model availability check failed';
+                const raw = typeof event.raw === 'string' ? event.raw : '';
+                rejectOnce(new Error(raw ? `${message}: ${raw}` : message));
+                return;
+              }
+              if (event.type === 'status' && event.label === 'failed') {
+                rejectOnce(new Error('ZCode model availability check failed'));
+                return;
+              }
+              if (event.type === 'status' && event.label === 'completed') {
+                const text = sample.trim();
+                if (text) {
+                  resolveOnce(text);
+                } else {
+                  rejectOnce(new Error('ZCode model availability check completed without text'));
+                }
+              }
+            },
+          }).then((turn) => {
+            zcodeTurnCleanups.push(turn.unsubscribe);
+          }, rejectOnce);
+        });
+
         const winner = await Promise.race([
-          zcode.request({
-            id: 'connection-test',
-            method: 'session/list',
-            params: {},
-          }, agentTimeoutMs()).then((response) => ({
+          modelAvailability.then((sampleText) => ({
             kind: 'response' as const,
-            response,
+            sampleText,
           })),
           cancellationPromise,
         ]);
@@ -2220,20 +2310,11 @@ async function testAgentConnectionInternal(
           return resultFromCancellation(winner.kind);
         }
 
-        const latencyMs = Date.now() - start;
-        console.log(`[test:agent] ${def.name} → ok in ${(latencyMs / 1000).toFixed(1)}s`);
-        return {
-          ok: true,
-          kind: 'success',
-          latencyMs,
-          model,
-          agentName: def.name,
-          sample: 'session/list ok',
-          diagnostics: buildDiagnostics({ phase: 'connection_smoke_test' }),
-        };
+        return resultFromAgentText(winner.sampleText);
       } catch (error) {
         return resultFromStreamError(error);
       } finally {
+        for (const cleanup of zcodeTurnCleanups) cleanup();
         zcode.dispose();
       }
     }

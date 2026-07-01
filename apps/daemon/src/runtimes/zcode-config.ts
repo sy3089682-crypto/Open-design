@@ -24,7 +24,13 @@ export type ZcodeSavedProviderSelection = {
   };
 };
 
+export type ZcodeSavedModelOption = {
+  id: string;
+  label: string;
+};
+
 export type ResolveZcodeSavedProviderOptions = {
+  modelCachePath?: string;
   configPath?: string;
   homeDir?: string;
   modelId?: string | null;
@@ -44,6 +50,11 @@ function zcodeConfigPath(options: ResolveZcodeSavedProviderOptions): string {
     ?? path.join(options.homeDir ?? homedir(), '.zcode', 'v2', 'config.json');
 }
 
+function zcodeModelCachePath(options: ResolveZcodeSavedProviderOptions): string {
+  return options.modelCachePath
+    ?? path.join(options.homeDir ?? homedir(), '.zcode', 'v2', 'bots-model-cache.v2.json');
+}
+
 function modelIdsFromProvider(provider: JsonRecord): string[] {
   const models = provider.models;
   if (Array.isArray(models)) {
@@ -55,6 +66,40 @@ function modelIdsFromProvider(provider: JsonRecord): string[] {
     return Object.keys(models).filter((modelId) => modelId.trim().length > 0);
   }
   return [];
+}
+
+function cachedModelNameById(
+  options: ResolveZcodeSavedProviderOptions,
+  providerId: string,
+): Map<string, string> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(zcodeModelCachePath(options), 'utf8'));
+  } catch {
+    return new Map();
+  }
+  if (!isRecord(parsed) || !Array.isArray(parsed.providers)) return new Map();
+  const provider = parsed.providers.find((candidate) =>
+    isRecord(candidate) && candidate.id === providerId
+  );
+  if (!isRecord(provider) || !Array.isArray(provider.models)) return new Map();
+  const out = new Map<string, string>();
+  for (const model of provider.models) {
+    if (!isRecord(model)) continue;
+    const id = stringValue(model.id);
+    const name = stringValue(model.name);
+    if (id && name) out.set(id, name);
+  }
+  return out;
+}
+
+function zcodeWireModelId(modelId: string, wireNameById: Map<string, string>): string {
+  const cachedName = wireNameById.get(modelId);
+  if (cachedName) return cachedName;
+  // ZCode displays GLM model ids in title case, while the public API endpoints
+  // expect the lowercase wire id (for example GLM-5.2 -> glm-5.2).
+  if (/^GLM-/u.test(modelId)) return modelId.toLowerCase();
+  return modelId;
 }
 
 function selectProviderId(providers: JsonRecord, requestedProviderId: string | null): string {
@@ -103,7 +148,11 @@ export function resolveZcodeSavedProvider(
   }
 
   const modelIds = modelIdsFromProvider(savedProvider);
-  const modelId = stringValue(options.modelId) ?? modelIds[0];
+  const wireNameById = cachedModelNameById(options, providerId);
+  const requestedModelId = stringValue(options.modelId) ?? modelIds[0];
+  const modelId = requestedModelId
+    ? zcodeWireModelId(requestedModelId, wireNameById)
+    : undefined;
   if (!modelId) {
     throw new Error(`ZCode provider "${providerId}" does not define any models`);
   }
@@ -126,4 +175,39 @@ export function resolveZcodeSavedProvider(
       models: modelIds.map((id) => ({ modelId: id })),
     },
   };
+}
+
+export function listZcodeSavedModels(
+  options: ResolveZcodeSavedProviderOptions = {},
+): ZcodeSavedModelOption[] {
+  const configPath = zcodeConfigPath(options);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+  } catch {
+    return [];
+  }
+
+  if (!isRecord(parsed) || !isRecord(parsed.provider)) return [];
+  let providerId: string;
+  try {
+    providerId = selectProviderId(parsed.provider, stringValue(options.providerId));
+  } catch {
+    return [];
+  }
+  const savedProvider = parsed.provider[providerId];
+  if (!isRecord(savedProvider)) return [];
+
+  const wireNameById = cachedModelNameById(options, providerId);
+  const seen = new Set<string>();
+  return modelIdsFromProvider(savedProvider)
+    .map((modelId) => ({
+      id: zcodeWireModelId(modelId, wireNameById),
+      label: modelId,
+    }))
+    .filter((model) => {
+      if (seen.has(model.id)) return false;
+      seen.add(model.id);
+      return true;
+    });
 }
