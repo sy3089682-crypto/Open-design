@@ -1985,10 +1985,22 @@ function runSseEventToPersistedAgentEvent(event, data) {
       : typeof data?.message === 'string'
         ? data.message
         : '';
+    const code = typeof data?.error?.code === 'string' ? data.error.code : undefined;
+    const failureCategory =
+      typeof data?.error?.failure_category === 'string'
+        ? data.error.failure_category
+        : undefined;
+    const userAction =
+      typeof data?.error?.user_action === 'string'
+        ? data.error.user_action
+        : undefined;
     return {
       kind: 'status',
       label: 'error',
       ...(message ? { detail: message } : {}),
+      ...(code ? { code } : {}),
+      ...(failureCategory ? { failure_category: failureCategory } : {}),
+      ...(userAction ? { user_action: userAction } : {}),
     };
   }
   if (event !== 'agent') return null;
@@ -6096,6 +6108,60 @@ export async function startServer({
         typeof data.delta === 'string'
       ) {
         visibleAssistantText += data.delta;
+      }
+      // Stamp the canonical failure classification (#3408 §5) onto every error
+      // event at this single choke point, so both the live SSE payload and the
+      // persisted status:error event carry the daemon-decided `user_action` the
+      // web error card uses to pick its CTA. Reuse the same `classifyRunFailure`
+      // the run finalizer/analytics use, so the two layers can't drift.
+      if (
+        event === 'error' &&
+        data &&
+        typeof data.error === 'object' &&
+        data.error &&
+        data.error.user_action === undefined
+      ) {
+        const errorCode =
+          typeof data.error.code === 'string' ? data.error.code : undefined;
+        const baseErrorMessage =
+          typeof data.error.message === 'string'
+            ? data.error.message
+            : typeof data.message === 'string'
+              ? data.message
+              : '';
+        // The BYOK proxy collapses the upstream response to "Upstream error:
+        // <status>" and keeps the provider's real body in `details`. Fold it
+        // into the classified text so model-unavailable / quota / auth wording
+        // inside it drives the CTA, even before this error event lands in
+        // `run.events`. A string body is the raw response text; an object body
+        // is an SSE error frame whose message-ish fields are what we want.
+        const detailsRaw = data.error.details;
+        const detailsMessage =
+          typeof detailsRaw === 'string'
+            ? detailsRaw
+            : detailsRaw && typeof detailsRaw === 'object'
+              ? [
+                  typeof detailsRaw.message === 'string' ? detailsRaw.message : '',
+                  detailsRaw.error && typeof detailsRaw.error === 'object' &&
+                  typeof detailsRaw.error.message === 'string'
+                    ? detailsRaw.error.message
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join('\n')
+              : '';
+        const errorMessage = [baseErrorMessage, detailsMessage]
+          .filter(Boolean)
+          .join('\n');
+        const failure = classifyRunFailure({
+          result: 'failed',
+          status: { status: 'failed', error: errorMessage, errorCode },
+          ...(errorCode ? { errorCode } : {}),
+          agentId: run.agentId,
+          events: run.events,
+        });
+        data.error.failure_category = failure.failure_category;
+        data.error.user_action = failure.user_action;
       }
       persistRunEventToAssistantMessage(db, run, event, data);
       design.runs.emit(run, event, data);

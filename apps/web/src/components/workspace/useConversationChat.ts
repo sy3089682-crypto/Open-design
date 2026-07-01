@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { streamViaDaemon } from '../../providers/daemon';
 import { listMessages, saveMessage } from '../../state/projects';
-import { appendErrorStatusEvent } from '../../runtime/chat-events';
+import {
+  appendErrorStatusEvent,
+  errorStatusClassificationFromError,
+} from '../../runtime/chat-events';
 import { agentModelDisplayName } from '../../utils/agentLabels';
 import { randomUUID } from '../../utils/uuid';
 import { effectiveAgentModelChoice } from '../agentModelSelection';
@@ -262,7 +265,12 @@ export function useConversationChat(
           setMessages((curr) => {
             const next = curr.map((m) => {
               if (m.id !== assistantId) return m;
-              const withError = appendErrorStatusEvent(m, err.message, code);
+              const withError = appendErrorStatusEvent(
+                m,
+                err.message,
+                code,
+                errorStatusClassificationFromError(err),
+              );
               return {
                 ...withError,
                 endedAt,

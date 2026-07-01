@@ -1083,7 +1083,18 @@ export function ChatPane({
   // Per-case failure UI (button + copy + whether to promote AMR). Only
   // meaningful for a failed run (retryAssistant present).
   const runFailureUi = retryAssistant
-    ? resolveRunFailureUi(failedRunErrorEvent?.code, retryAssistant.agentId)
+    ? resolveRunFailureUi(failedRunErrorEvent?.code, retryAssistant.agentId, {
+        // Prefer the daemon's canonical classification (#3408 §5) when present;
+        // resolveRunFailureUi falls back to the code map otherwise.
+        failureCategory:
+          failedRunErrorEvent?.kind === 'status'
+            ? failedRunErrorEvent.failure_category ?? null
+            : null,
+        userAction:
+          failedRunErrorEvent?.kind === 'status'
+            ? failedRunErrorEvent.user_action ?? null
+            : null,
+      })
     : null;
   const hasInlineAmrAuthorizeFailure = Boolean(
     retryAssistant && onRetry && runFailureUi?.primaryAction === 'authorize',
@@ -2411,6 +2422,25 @@ export function ChatPane({
                             >
                               {t('chat.antigravityError.launchSwitchModelCta')}
                             </button>
+                          ) : runFailureUi.primaryAction === 'switch-model' ? (
+                            // model_unavailable: steer the user to pick a
+                            // different model instead of retrying the same
+                            // failing one (the PR's whole point). Opens the
+                            // model picker (Settings → execution). Retry stays
+                            // SECONDARY below via secondaryRetry. For non-AMR
+                            // agents the AMR promotion card (showSwitchCard)
+                            // also renders below as the one-click "switch to
+                            // AMR" path; this button is the general escape for
+                            // every switch-model case, including AMR
+                            // self-switch where no promotion card renders and
+                            // the user would otherwise see only Retry.
+                            <button
+                              type="button"
+                              className="chat-error-action"
+                              onClick={() => onOpenSettings?.('execution')}
+                            >
+                              {t('chat.runError.switchModelCta')}
+                            </button>
                           ) : runFailureUi.primaryAction === 'recharge' ? (
                             <button
                               type="button"
@@ -2452,6 +2482,15 @@ export function ChatPane({
                               {t('chat.amrError.rechargeCta')}
                             </button>
                           ) : null}
+                          {/*
+                            'reduce-context' (#3408 §5) carries no bespoke
+                            primary button here: reducing context is user-side
+                            guidance. It sets secondaryRetry, so the Retry
+                            button below is its recovery action, and its
+                            distinct titleKey (promptTooLarge) names the failure
+                            type on the card. ('switch-model' renders its own
+                            model-picker CTA above; Retry stays secondary.)
+                          */}
                           {canResumeFailedRun ? (
                             // Resumable failure: continue the agent's existing
                             // CLI session instead of restarting from scratch, so
