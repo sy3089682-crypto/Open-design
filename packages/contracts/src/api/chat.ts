@@ -14,6 +14,10 @@ import type { MediaExecutionPolicy } from './media.js';
 import type { AppliedPluginSnapshot } from '../plugins/apply.js';
 import type { McpAuthMode, McpServerConfig, McpTransport } from './mcp';
 import type { TrackingRuntimeType } from '../analytics/public-params.js';
+import type {
+  TrackingRunFailureCategory,
+  TrackingRunFailureUserAction,
+} from '../analytics/events.js';
 
 export type ChatRole = 'user' | 'assistant';
 export type ChatSessionMode = 'design' | 'chat';
@@ -429,7 +433,21 @@ export type PersistedAgentEvent =
   // `code` carries the structured API error code for `label: 'error'`
   // status events (e.g. AGENT_AUTH_REQUIRED, RATE_LIMITED). Clients use it to
   // decide error-specific affordances such as the hosted-AMR nudge.
-  | { kind: 'status'; label: string; detail?: string; code?: string }
+  //
+  // `failure_category` / `user_action` carry the daemon's canonical failure
+  // classification (#3408 §5) for `label: 'error'` events. `user_action` is the
+  // authoritative signal the error card uses to pick its CTA — the web trusts
+  // the daemon's decision rather than re-deriving it from `code`. Both are
+  // optional: older daemons and partially-classified runs omit them, and the
+  // client falls back to the `code` map.
+  | {
+      kind: 'status';
+      label: string;
+      detail?: string;
+      code?: string;
+      failure_category?: TrackingRunFailureCategory;
+      user_action?: TrackingRunFailureUserAction;
+    }
   | { kind: 'text'; text: string }
   | { kind: 'conversation_title'; title: string }
   | { kind: 'thinking'; text: string }
