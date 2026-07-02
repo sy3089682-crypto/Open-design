@@ -39,6 +39,12 @@ export function buildMacZcodeAppDialogCommand(): NativeFolderDialogCommand {
   };
 }
 
+export function supportsNativeZcodeAppDialog(
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return platform === 'darwin';
+}
+
 export function parseFolderDialogStdout(error: unknown, stdout: string): string | null {
   if (error) {
     return null;

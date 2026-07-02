@@ -74,7 +74,12 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
   const { MEDIA_PROVIDERS, IMAGE_MODELS, VIDEO_MODELS, AUDIO_MODELS_BY_KIND, MEDIA_ASPECTS, VIDEO_LENGTHS_SEC, AUDIO_DURATIONS_SEC, readMaskedConfig, writeConfig, generateMedia, createMediaTask, persistMediaTask, appendTaskProgress, notifyTaskWaiters, getLiveMediaTask, mediaTaskSnapshot, listMediaTasksByProject, listElevenLabsVoiceOptions } = ctx.media;
   const { readAppConfig, writeAppConfig } = ctx.appConfig;
   const { orbitService } = ctx.orbit;
-  const { openBrowser, openNativeFolderDialog, openNativeZcodeAppDialog } = ctx.nativeDialogs;
+  const {
+    openBrowser,
+    openNativeFolderDialog,
+    openNativeZcodeAppDialog,
+    supportsNativeZcodeAppDialog,
+  } = ctx.nativeDialogs;
   const { getProject } = ctx.projectStore;
   const { insertConversation, upsertMessage } = ctx.conversations;
   const { searchResearch, ResearchError } = ctx.research;
@@ -490,6 +495,12 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
   app.post('/api/dialog/open-zcode-app', async (req, res) => {
     if (!isLocalSameOrigin(req, getResolvedPort())) {
       return res.status(403).json({ error: 'cross-origin request rejected' });
+    }
+    if (!supportsNativeZcodeAppDialog()) {
+      return res.status(501).json({
+        code: 'unsupported-platform',
+        error: 'ZCode.app selection is only supported on macOS',
+      });
     }
     try {
       const selected = await openNativeZcodeAppDialog();

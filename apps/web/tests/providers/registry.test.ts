@@ -19,6 +19,7 @@ import {
   fetchProjectFileText,
   fetchSkillExample,
   isDeployProviderId,
+  openZcodeAppDialog,
   updateDeployConfig,
   uploadProjectFiles,
   writeProjectTextFileDetailed,
@@ -127,6 +128,53 @@ describe('fetchAppVersionInfo', () => {
     );
 
     await expect(fetchAppVersionInfo()).resolves.toBeNull();
+  });
+});
+
+describe('openZcodeAppDialog', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('distinguishes cancellation from a selected ZCode.app path', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ path: null }), { status: 200 })),
+    );
+    await expect(openZcodeAppDialog()).resolves.toEqual({ status: 'cancelled' });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ path: '/Applications/ZCode.app' }), { status: 200 })),
+    );
+    await expect(openZcodeAppDialog()).resolves.toEqual({
+      status: 'selected',
+      path: '/Applications/ZCode.app',
+    });
+  });
+
+  it('surfaces unsupported hosts and picker failures without collapsing them to cancellation', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({
+        code: 'unsupported-platform',
+        error: 'ZCode.app selection is only supported on macOS',
+      }), { status: 501 })),
+    );
+    await expect(openZcodeAppDialog()).resolves.toEqual({
+      status: 'unsupported',
+      message: 'ZCode.app selection is only supported on macOS',
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ error: 'native dialog failed' }), { status: 500 })),
+    );
+    await expect(openZcodeAppDialog()).resolves.toEqual({
+      status: 'error',
+      message: 'native dialog failed',
+    });
   });
 });
 

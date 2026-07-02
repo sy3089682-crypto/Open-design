@@ -201,6 +201,7 @@ import {
   buildMacZcodeAppDialogCommand,
   buildWindowsFolderDialogCommand,
   parseFolderDialogStdout,
+  supportsNativeZcodeAppDialog,
 } from './native-folder-dialog.js';
 import {
   AssetCacheError,
@@ -2955,15 +2956,14 @@ function openNativeFolderDialog() {
 }
 
 function openNativeZcodeAppDialog() {
+  if (!supportsNativeZcodeAppDialog()) {
+    return Promise.reject(new Error('ZCode.app picker is only supported on macOS'));
+  }
   return new Promise((resolve) => {
-    if (process.platform === 'darwin') {
-      const command = buildMacZcodeAppDialogCommand();
-      execFile(command.command, command.args, { timeout: 120_000 }, (err, stdout) => {
-        resolve(parseFolderDialogStdout(err, stdout));
-      });
-      return;
-    }
-    openNativeFolderDialog().then(resolve);
+    const command = buildMacZcodeAppDialogCommand();
+    execFile(command.command, command.args, { timeout: 120_000 }, (err, stdout) => {
+      resolve(parseFolderDialogStdout(err, stdout));
+    });
   });
 }
 
@@ -4129,7 +4129,12 @@ export async function startServer({
   };
   const appConfigDeps = { readAppConfig, writeAppConfig };
   const orbitDeps = { orbitService };
-  const nativeDialogDeps = { openBrowser, openNativeFolderDialog, openNativeZcodeAppDialog };
+  const nativeDialogDeps = {
+    openBrowser,
+    openNativeFolderDialog,
+    openNativeZcodeAppDialog,
+    supportsNativeZcodeAppDialog,
+  };
   const researchDeps = { searchResearch, ResearchError };
   const liveArtifactDeps = {
     createLiveArtifact,

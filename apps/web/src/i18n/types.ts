@@ -472,6 +472,7 @@ export interface Dict {
   'settings.zcodeAppPathSelected': string;
   'settings.zcodeAppPathSelectedPending': string;
   'settings.zcodeAppPathNoSelection': string;
+  'settings.zcodeAppPathUnsupported': string;
   'settings.zcodeAppPathInvalid': string;
   'settings.zcodeAppPathPickerError': string;
   'settings.modelCustom': string;

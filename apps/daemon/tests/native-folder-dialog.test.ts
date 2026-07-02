@@ -3,6 +3,7 @@ import {
   buildMacZcodeAppDialogCommand,
   buildWindowsFolderDialogCommand,
   parseFolderDialogStdout,
+  supportsNativeZcodeAppDialog,
 } from '../src/native-folder-dialog.js';
 
 describe('native folder dialog helpers', () => {
@@ -44,6 +45,12 @@ describe('native folder dialog helpers', () => {
     expect(command.args).toContain('-e');
     expect(command.args.join(' ')).toContain('choose file');
     expect(command.args.join(' ')).toContain('of type {"app"}');
+  });
+
+  it('supports the ZCode.app package picker only on macOS', () => {
+    expect(supportsNativeZcodeAppDialog('darwin')).toBe(true);
+    expect(supportsNativeZcodeAppDialog('linux')).toBe(false);
+    expect(supportsNativeZcodeAppDialog('win32')).toBe(false);
   });
 
   it('parses app package paths without a trailing slash', () => {

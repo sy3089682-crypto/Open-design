@@ -332,6 +332,7 @@ export const zhCN: Dict = {
   "settings.zcodeAppPathSelectedPending":
     "已保存 {path} 中的 ZCode.app。如果 ZCode 还在安装或登录中，请稍后重新扫描。",
   "settings.zcodeAppPathNoSelection": "没有选择 ZCode.app。",
+  "settings.zcodeAppPathUnsupported": "选择 ZCode.app 仅支持 macOS。",
   "settings.zcodeAppPathInvalid": "请选择 ZCode.app。当前选择的是 {path}。",
   "settings.zcodeAppPathPickerError": "无法打开 app 选择器，请在设置中重试。",
   "settings.agentInstall.pathHint":

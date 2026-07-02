@@ -1456,6 +1456,7 @@ export function SettingsDialog({
   const [agentRescanNotice, setAgentRescanNotice] =
     useState<RescanNotice | null>(null);
   const [zcodeAppNotice, setZcodeAppNotice] = useState<string | null>(null);
+  const supportsZcodeAppPicker = appVersionInfo?.platform === 'darwin';
   const [agentTestState, setAgentTestState] = useState<TestState>({
     status: 'idle',
   });
@@ -2062,11 +2063,24 @@ export function SettingsDialog({
   };
   const chooseZcodeApp = async () => {
     setZcodeAppNotice(null);
-    const selected = await openZcodeAppDialog();
-    if (!selected) {
+    if (!supportsZcodeAppPicker) {
+      setZcodeAppNotice(t('settings.zcodeAppPathUnsupported'));
+      return;
+    }
+    const result = await openZcodeAppDialog();
+    if (result.status === 'cancelled') {
       setZcodeAppNotice(t('settings.zcodeAppPathNoSelection'));
       return;
     }
+    if (result.status === 'unsupported') {
+      setZcodeAppNotice(t('settings.zcodeAppPathUnsupported'));
+      return;
+    }
+    if (result.status === 'error') {
+      setZcodeAppNotice(t('settings.zcodeAppPathPickerError'));
+      return;
+    }
+    const selected = result.path;
     if (!isZcodeAppPath(selected)) {
       setZcodeAppNotice(t('settings.zcodeAppPathInvalid', { path: selected }));
       return;
@@ -4654,7 +4668,7 @@ export function SettingsDialog({
                                 />
                               ))}
                               {active ? renderAgentModelConfig(a) : null}
-                              {active && a.id === 'zcode' ? (
+                              {active && a.id === 'zcode' && supportsZcodeAppPicker ? (
                                 <div className="agent-cli-env" data-testid="settings-zcode-app-path">
                                   <div className="agent-cli-env-body">
                                     <div className="agent-card-model-summary">
@@ -4800,7 +4814,7 @@ export function SettingsDialog({
                           const hasCliEnvPathField = AGENT_CLI_ENV_FIELDS.some(
                             (field) => field.agentId === a.id,
                           );
-                          const hasZcodeAppPicker = a.id === 'zcode';
+                          const hasZcodeAppPicker = a.id === 'zcode' && supportsZcodeAppPicker;
                           const hasLinks = Boolean(
                             installUrl ||
                             docsUrl ||

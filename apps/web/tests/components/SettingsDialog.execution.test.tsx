@@ -122,6 +122,19 @@ const baseConfig: AppConfig = {
   agentCliEnv: {},
 };
 
+const darwinAppVersionInfo: AppVersionInfo = {
+  version: '0.0.0-test',
+  channel: 'dev',
+  packaged: false,
+  platform: 'darwin',
+  arch: 'arm64',
+};
+
+const linuxAppVersionInfo: AppVersionInfo = {
+  ...darwinAppVersionInfo,
+  platform: 'linux',
+};
+
 const availableAgents: AgentInfo[] = [
   {
     id: 'codex',
@@ -406,7 +419,7 @@ beforeEach(() => {
   }));
   fetchLatestGithubReleaseInfoMock.mockReset();
   fetchLatestGithubReleaseInfoMock.mockResolvedValue(null);
-  openZcodeAppDialogMock.mockResolvedValue(null);
+  openZcodeAppDialogMock.mockResolvedValue({ status: 'cancelled' });
   openExternalUrlMock.mockResolvedValue(true);
   importLocalDesignSystemMock.mockResolvedValue({
     designSystem: {
@@ -2553,7 +2566,10 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
       version: null,
       models: [],
     };
-    openZcodeAppDialogMock.mockResolvedValue('/Custom Apps/ZCode.app');
+    openZcodeAppDialogMock.mockResolvedValue({
+      status: 'selected',
+      path: '/Custom Apps/ZCode.app',
+    });
     const refreshedZcode: AgentInfo = {
       ...unavailableZcode,
       available: true,
@@ -2566,7 +2582,11 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
     ]);
     const { onPersist } = renderSettingsDialog(
       { mode: 'daemon', agentId: 'codex' },
-      { agents: [availableAgents[0]!, unavailableZcode], onRefreshAgents },
+      {
+        agents: [availableAgents[0]!, unavailableZcode],
+        appVersionInfo: darwinAppVersionInfo,
+        onRefreshAgents,
+      },
     );
 
     fireEvent.click(screen.getByRole('tab', { name: /Local CLI.*1 installed/i }));
@@ -2602,11 +2622,18 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
       version: null,
       models: [],
     };
-    openZcodeAppDialogMock.mockResolvedValue('/Applications/Claude.app');
+    openZcodeAppDialogMock.mockResolvedValue({
+      status: 'selected',
+      path: '/Applications/Claude.app',
+    });
     const onRefreshAgents = vi.fn<OnRefreshAgents>();
     const { onPersist } = renderSettingsDialog(
       { mode: 'daemon', agentId: 'codex' },
-      { agents: [availableAgents[0]!, unavailableZcode], onRefreshAgents },
+      {
+        agents: [availableAgents[0]!, unavailableZcode],
+        appVersionInfo: darwinAppVersionInfo,
+        onRefreshAgents,
+      },
     );
 
     fireEvent.click(screen.getByRole('tab', { name: /Local CLI.*1 installed/i }));
@@ -2618,6 +2645,30 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
     );
     expect(onRefreshAgents).not.toHaveBeenCalled();
     expect(onPersist).not.toHaveBeenCalled();
+  });
+
+  it('hides the ZCode.app picker on non-macOS hosts', () => {
+    const unavailableZcode: AgentInfo = {
+      id: 'zcode',
+      name: 'ZCode',
+      bin: 'zcode',
+      available: false,
+      version: null,
+      models: [],
+    };
+
+    renderSettingsDialog(
+      { mode: 'daemon', agentId: 'codex' },
+      {
+        agents: [availableAgents[0]!, unavailableZcode],
+        appVersionInfo: linuxAppVersionInfo,
+      },
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Local CLI.*1 installed/i }));
+    fireEvent.click(screen.getByText('Available to install (1)'));
+
+    expect(screen.queryByRole('button', { name: 'Choose ZCode.app' })).toBeNull();
   });
 
   it('disables Local CLI mode when the daemon is offline', () => {
