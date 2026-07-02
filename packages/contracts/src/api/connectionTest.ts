@@ -195,6 +195,7 @@ export interface AgentTestRequest {
   model?: string;
   reasoning?: string;
   agentCliEnv?: AgentCliEnvPrefs;
+  zcodeAppPath?: string | null;
 }
 
 export type ConnectionTestRequest =

@@ -52,6 +52,8 @@ export interface AppConfigPrefs {
   projectLocations?: ProjectLocationPrefs[];
   /** Project location id used for new projects when the create request does not choose one explicitly. */
   defaultProjectLocationId?: string | null;
+  /** Optional user-selected ZCode.app bundle path for non-standard installs. */
+  zcodeAppPath?: string | null;
   /**
    * Most-recently-used local working directories the user granted the agent
    * read access to (via the Home composer's working-directory picker). These

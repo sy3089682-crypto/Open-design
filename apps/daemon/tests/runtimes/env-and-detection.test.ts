@@ -428,6 +428,148 @@ test('inspectAgentExecutableResolution reports configured and PATH Codex binarie
   }
 });
 
+fsTest('resolveAgentExecutable finds ZCode inside the user Applications app bundle', () => {
+  const home = mkdtempSync(join(tmpdir(), 'od-zcode-app-home-'));
+  try {
+    return withEnvSnapshot(['PATH', 'OD_AGENT_HOME', 'ZCODE_BIN'], () => {
+      const bundled = join(
+        home,
+        'Applications',
+        'ZCode.app',
+        'Contents',
+        'Resources',
+        'glm',
+        'zcode.cjs',
+      );
+      mkdirSync(dirname(bundled), { recursive: true });
+      writeFileSync(bundled, '#!/bin/sh\nexit 0\n');
+      chmodSync(bundled, 0o755);
+      process.env.PATH = '';
+      process.env.OD_AGENT_HOME = home;
+      delete process.env.ZCODE_BIN;
+
+      const resolved = withPlatform('darwin', () =>
+        resolveAgentExecutable(minimalAgentDef({ id: 'zcode', bin: 'zcode' })),
+      );
+
+      assert.equal(resolved, bundled);
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+fsTest('resolveAgentExecutable finds ZCode inside a configured app bundle path', () => {
+  const root = mkdtempSync(join(tmpdir(), 'od-zcode-configured-app-'));
+  try {
+    return withEnvSnapshot(['PATH', 'OD_AGENT_HOME', 'ZCODE_BIN'], () => {
+      const appPath = join(root, 'Pinned', 'ZCode.app');
+      const bundled = join(
+        appPath,
+        'Contents',
+        'Resources',
+        'glm',
+        'zcode.cjs',
+      );
+      mkdirSync(dirname(bundled), { recursive: true });
+      writeFileSync(bundled, '#!/bin/sh\nexit 0\n');
+      chmodSync(bundled, 0o755);
+      process.env.PATH = '';
+      process.env.OD_AGENT_HOME = join(root, 'home-without-zcode');
+      delete process.env.ZCODE_BIN;
+
+      const resolved = withPlatform('darwin', () =>
+        resolveAgentExecutable(
+          minimalAgentDef({ id: 'zcode', bin: 'zcode' }),
+          {},
+          { zcodeAppPath: appPath },
+        ),
+      );
+
+      assert.equal(resolved, bundled);
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+fsTest('resolveAgentExecutable does not fall back when a configured ZCode app path is invalid', () => {
+  const root = mkdtempSync(join(tmpdir(), 'od-zcode-invalid-app-'));
+  try {
+    return withEnvSnapshot(['PATH', 'OD_AGENT_HOME', 'ZCODE_BIN'], () => {
+      const home = join(root, 'home');
+      const realBundled = join(
+        home,
+        'Applications',
+        'ZCode.app',
+        'Contents',
+        'Resources',
+        'glm',
+        'zcode.cjs',
+      );
+      const wrongApp = join(root, 'Applications', 'Claude.app');
+      const pathBin = join(root, 'bin', 'zcode');
+      mkdirSync(dirname(realBundled), { recursive: true });
+      mkdirSync(wrongApp, { recursive: true });
+      mkdirSync(dirname(pathBin), { recursive: true });
+      writeFileSync(realBundled, '#!/bin/sh\nexit 0\n');
+      writeFileSync(pathBin, '#!/bin/sh\nexit 0\n');
+      chmodSync(realBundled, 0o755);
+      chmodSync(pathBin, 0o755);
+      process.env.PATH = dirname(pathBin);
+      process.env.OD_AGENT_HOME = home;
+      delete process.env.ZCODE_BIN;
+
+      const resolved = withPlatform('darwin', () =>
+        resolveAgentExecutable(
+          minimalAgentDef({ id: 'zcode', bin: 'zcode' }),
+          {},
+          { zcodeAppPath: wrongApp },
+        ),
+      );
+
+      assert.equal(resolved, null);
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+fsTest('resolveAgentExecutable prefers ZCODE_BIN over the discovered ZCode app bundle', () => {
+  const home = mkdtempSync(join(tmpdir(), 'od-zcode-app-precedence-'));
+  try {
+    return withEnvSnapshot(['PATH', 'OD_AGENT_HOME', 'ZCODE_BIN'], () => {
+      const bundled = join(
+        home,
+        'Applications',
+        'ZCode.app',
+        'Contents',
+        'Resources',
+        'glm',
+        'zcode.cjs',
+      );
+      const configured = join(home, 'custom', 'zcode.cjs');
+      mkdirSync(dirname(bundled), { recursive: true });
+      mkdirSync(dirname(configured), { recursive: true });
+      writeFileSync(bundled, '#!/bin/sh\nexit 0\n');
+      writeFileSync(configured, '#!/bin/sh\nexit 0\n');
+      chmodSync(bundled, 0o755);
+      chmodSync(configured, 0o755);
+      process.env.PATH = '';
+      process.env.OD_AGENT_HOME = home;
+      process.env.ZCODE_BIN = configured;
+
+      const resolved = withPlatform('darwin', () =>
+        resolveAgentExecutable(minimalAgentDef({ id: 'zcode', bin: 'zcode' })),
+      );
+
+      assert.equal(resolved, configured);
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('resolveAgentExecutable supports configured binary overrides for non-Codex adapters', () => {
   const cases: Array<[string, string, string]> = [
     ['claude', 'claude', 'CLAUDE_BIN'],

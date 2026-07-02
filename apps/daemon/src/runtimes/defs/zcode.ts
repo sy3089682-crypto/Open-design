@@ -5,12 +5,10 @@ import type { RuntimeAgentDef } from '../types.js';
 export const zcodeAgentDef = {
     id: 'zcode',
     name: 'ZCode',
-    // ZCode's app bundle currently exposes a Node-based CLI entrypoint at:
-    // `/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs`
-    //
-    // That bundle path is not yet expressible through the generic PATH-only
-    // executable resolver, so this scaffold keeps the logical CLI name here
-    // and defers bundle-path discovery to follow-up launch/detection work.
+    // ZCode's app bundle exposes the CLI entrypoint under
+    // `ZCode.app/Contents/Resources/glm/zcode.cjs`. Keep the logical CLI name
+    // here; runtimes/executables.ts handles macOS app-bundle discovery plus
+    // the process-level ZCODE_BIN override used for diagnostics/tests.
     bin: 'zcode',
     versionArgs: ['--version'],
     fallbackModels: [

@@ -220,6 +220,7 @@ describe('server route inventory', () => {
       'POST /api/orbit/run',
       'POST /api/system/open-external',
       'POST /api/dialog/open-folder',
+      'POST /api/dialog/open-zcode-app',
       'POST /api/projects/:id/media/generate',
       'POST /api/tools/media/generate',
       'POST /api/research/search',

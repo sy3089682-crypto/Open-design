@@ -1902,7 +1902,9 @@ async function testAgentConnectionInternal(
     validateAgentCliEnv(input.agentCliEnv),
     input.agentId,
   );
-  const executableResolution = resolveAgentLaunch(def, configuredAgentEnv);
+  const executableResolution = resolveAgentLaunch(def, configuredAgentEnv, {
+    zcodeAppPath: input.agentId === 'zcode' ? input.zcodeAppPath ?? null : null,
+  });
   const resolvedBin = executableResolution.selectedPath;
   if (!resolvedBin || !executableResolution.launchPath) {
     return {
@@ -2648,7 +2650,9 @@ export async function testAgentConnection(
   const configuredAgentEnv = agentCliEnvForAgent(validatedPrefs, input.agentId);
   const def = getAgentDef(input.agentId);
   const executableResolution = def
-    ? resolveAgentLaunch(def, configuredAgentEnv)
+    ? resolveAgentLaunch(def, configuredAgentEnv, {
+        zcodeAppPath: input.agentId === 'zcode' ? input.zcodeAppPath ?? null : null,
+      })
     : {
         configuredOverridePath: null,
         pathResolvedPath: null,

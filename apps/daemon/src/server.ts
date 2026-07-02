@@ -190,7 +190,11 @@ import {
 } from './skills.js';
 import { validateLinkedDirs } from './linked-dirs.js';
 import { installFromTarget, uninstallById, sanitizeRepoName } from './library-install.js';
-import { buildWindowsFolderDialogCommand, parseFolderDialogStdout } from './native-folder-dialog.js';
+import {
+  buildMacZcodeAppDialogCommand,
+  buildWindowsFolderDialogCommand,
+  parseFolderDialogStdout,
+} from './native-folder-dialog.js';
 import {
   AssetCacheError,
   assetCacheRewriteUrl,
@@ -2922,6 +2926,19 @@ function openNativeFolderDialog() {
   });
 }
 
+function openNativeZcodeAppDialog() {
+  return new Promise((resolve) => {
+    if (process.platform === 'darwin') {
+      const command = buildMacZcodeAppDialogCommand();
+      execFile(command.command, command.args, { timeout: 120_000 }, (err, stdout) => {
+        resolve(parseFolderDialogStdout(err, stdout));
+      });
+      return;
+    }
+    openNativeFolderDialog().then(resolve);
+  });
+}
+
 /**
  * @param {ApiErrorCode} code
  * @param {string} message
@@ -3720,7 +3737,9 @@ export async function startServer({
   void readAppConfig(RUNTIME_DATA_DIR)
     .then((config) => {
       orbitService.configure(config.orbit);
-      return detectAgents(config.agentCliEnv ?? {});
+      return detectAgents(config.agentCliEnv ?? {}, {
+        zcodeAppPath: config.zcodeAppPath ?? null,
+      });
     })
     .catch(() => detectAgents().catch(() => {}));
 
@@ -4057,7 +4076,7 @@ export async function startServer({
   };
   const appConfigDeps = { readAppConfig, writeAppConfig };
   const orbitDeps = { orbitService };
-  const nativeDialogDeps = { openBrowser, openNativeFolderDialog };
+  const nativeDialogDeps = { openBrowser, openNativeFolderDialog, openNativeZcodeAppDialog };
   const researchDeps = { searchResearch, ResearchError };
   const liveArtifactDeps = {
     createLiveArtifact,
@@ -4300,7 +4319,9 @@ export async function startServer({
         : null;
       let detectedAgentName: string | null = null;
       if (!agentId) {
-        const agents = await detectAgents(config.agentCliEnv ?? {}).catch(() => []);
+        const agents = await detectAgents(config.agentCliEnv ?? {}, {
+          zcodeAppPath: config.zcodeAppPath ?? null,
+        }).catch(() => []);
         const available = agents.find((agent) => agent.available);
         agentId = available?.id ?? null;
         detectedAgentName = available?.name ?? null;
@@ -5814,9 +5835,11 @@ export async function startServer({
     // preflight further down stays authoritative for auth/availability and
     // re-runs the (cached, idempotent) resolution.
     let configuredAgentEnv = {};
+    let zcodeAppPath: string | null = null;
     try {
       const appConfig = await readAppConfig(RUNTIME_DATA_DIR);
       configuredAgentEnv = agentCliEnvForAgent(appConfig.agentCliEnv, def.id);
+      zcodeAppPath = appConfig.zcodeAppPath ?? null;
     } catch {
       configuredAgentEnv = {};
     }
@@ -5842,7 +5865,9 @@ export async function startServer({
         ? (def.reasoningOptions.find((r) => r.id === reasoning)?.id ?? null)
         : null;
     const agentOptions = { model: safeModel, reasoning: safeReasoning };
-    const agentLaunch = resolveAgentLaunch(def, configuredAgentEnv);
+    const agentLaunch = resolveAgentLaunch(def, configuredAgentEnv, {
+      zcodeAppPath,
+    });
     const resolvedBin = agentLaunch.selectedPath;
     if (def.id === 'amr' && resolvedBin && agentLaunch.launchPath) {
       // Concretize a default/empty model to the live catalog's first entry, the
@@ -8742,7 +8767,9 @@ export async function startServer({
       ? appConfig.agentId
       : null;
     if (!agentId) {
-      const agents = await detectAgents(appConfig.agentCliEnv ?? {}).catch(() => []);
+      const agents = await detectAgents(appConfig.agentCliEnv ?? {}, {
+        zcodeAppPath: appConfig.zcodeAppPath ?? null,
+      }).catch(() => []);
       agentId = agents.find((agent) => agent.available)?.id ?? null;
     }
     if (!agentId) throw new Error('No available agent is configured for Orbit. Choose an agent in Settings first.');
@@ -8912,7 +8939,9 @@ export async function startServer({
     let agentId = routine.agentId
       || (typeof appConfig.agentId === 'string' && appConfig.agentId ? appConfig.agentId : null);
     if (!agentId) {
-      const agents = await detectAgents(appConfig.agentCliEnv ?? {}).catch(() => []);
+      const agents = await detectAgents(appConfig.agentCliEnv ?? {}, {
+        zcodeAppPath: appConfig.zcodeAppPath ?? null,
+      }).catch(() => []);
       agentId = agents.find((agent) => agent.available)?.id ?? null;
     }
     if (!agentId) {

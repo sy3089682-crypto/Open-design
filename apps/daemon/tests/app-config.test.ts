@@ -331,7 +331,7 @@ describe('app-config', () => {
             TRAE_CLI_BIN: '  ~/bin/traecli-public  ',
           },
           zcode: {
-            ZCODE_BIN: '  ~/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs  ',
+            ZCODE_BIN: 'should-not-persist-from-settings',
           },
           gemini: {
             GEMINI_API_KEY: 'should-not-persist',
@@ -354,8 +354,24 @@ describe('app-config', () => {
           OPENCODE_TEST_HOME: '~/.open-design-amr-opencode',
         },
         'trae-cli': { TRAE_CLI_BIN: '~/bin/traecli-public' },
-        zcode: { ZCODE_BIN: '~/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs' },
       });
+    });
+
+    it('persists an absolute user-selected ZCode.app path', async () => {
+      await writeAppConfig(dataDir, {
+        zcodeAppPath: '  /Custom Apps/ZCode.app  ',
+      });
+
+      let cfg = await readAppConfig(dataDir);
+      expect(cfg.zcodeAppPath).toBe('/Custom Apps/ZCode.app');
+
+      await writeAppConfig(dataDir, { zcodeAppPath: '' });
+      cfg = await readAppConfig(dataDir);
+      expect(cfg.zcodeAppPath).toBeNull();
+
+      await writeAppConfig(dataDir, { zcodeAppPath: 'relative/ZCode.app' });
+      cfg = await readAppConfig(dataDir);
+      expect(cfg.zcodeAppPath).toBeNull();
     });
 
     it('drops legacy standalone Claude and Codex auth keys without base URLs or CLI intent', async () => {

@@ -8,6 +8,10 @@ import { resolveSandboxRuntimeConfigFromEnv } from '../sandbox-mode.js';
 import { expandHomePath } from './paths.js';
 import type { RuntimeAgentDef } from './types.js';
 
+export interface AgentExecutableResolutionOptions {
+  zcodeAppPath?: string | null;
+}
+
 const RUNTIME_PROJECT_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../../../..',
@@ -172,7 +176,47 @@ function configuredExecutableOverride(
 ): string | null {
   const envKey = AGENT_BIN_ENV_KEYS.get(def?.id);
   if (!envKey) return null;
-  return executableFilePath(configuredEnv?.[envKey]);
+  const rawOverride =
+    configuredEnv?.[envKey] ??
+    (def.id === 'zcode' ? process.env[envKey] : undefined);
+  return executableFilePath(rawOverride);
+}
+
+function zcodeExecutableFromAppPath(appPath: string | null | undefined): string | null {
+  if (typeof appPath !== 'string' || appPath.trim().length === 0) return null;
+  const expanded = expandHomePath(appPath.trim());
+  if (!path.isAbsolute(expanded)) return null;
+  try {
+    if (!statSync(expanded).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  return executableFilePath(
+    path.join(expanded, 'Contents', 'Resources', 'glm', 'zcode.cjs'),
+  );
+}
+
+function hasExplicitZcodeAppPath(options: AgentExecutableResolutionOptions): boolean {
+  return typeof options.zcodeAppPath === 'string' && options.zcodeAppPath.trim().length > 0;
+}
+
+function zcodeBundleExecutable(options: AgentExecutableResolutionOptions = {}): string | null {
+  if (hasExplicitZcodeAppPath(options)) {
+    return zcodeExecutableFromAppPath(options.zcodeAppPath);
+  }
+  const configured = zcodeExecutableFromAppPath(options.zcodeAppPath);
+  if (configured) return configured;
+  if (process.platform !== 'darwin') return null;
+  const home = process.env.OD_AGENT_HOME?.trim() || homedir();
+  const appCandidates = [
+    path.join(home, 'Applications', 'ZCode.app', 'Contents', 'Resources', 'glm', 'zcode.cjs'),
+    '/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs',
+  ];
+  for (const candidate of appCandidates) {
+    const executable = executableFilePath(candidate);
+    if (executable) return executable;
+  }
+  return null;
 }
 
 export function resolveAmrOpenCodeExecutable(
@@ -231,7 +275,9 @@ function packagedVelaOpenCodeCompanionTree(resourceRoot: string): string | null 
 function packagedBuiltInExecutable(
   def: RuntimeAgentDef,
   configuredEnv: Record<string, string> = {},
+  options: AgentExecutableResolutionOptions = {},
 ): string | null {
+  if (def.id === 'zcode') return zcodeBundleExecutable(options);
   if (def.id !== 'amr') return null;
   const resourceRoot = process.env.OD_RESOURCE_ROOT?.trim();
   if (!resourceRoot) return null;
@@ -262,13 +308,15 @@ function packagedBuiltInExecutable(
 export function resolveAgentExecutable(
   def: RuntimeAgentDef,
   configuredEnv: Record<string, string> = {},
+  options: AgentExecutableResolutionOptions = {},
 ): string | null {
-  return inspectAgentExecutableResolution(def, configuredEnv).selectedPath;
+  return inspectAgentExecutableResolution(def, configuredEnv, options).selectedPath;
 }
 
 export function inspectAgentExecutableResolution(
   def: RuntimeAgentDef,
   configuredEnv: Record<string, string> = {},
+  options: AgentExecutableResolutionOptions = {},
 ): {
   configuredOverridePath: string | null;
   pathResolvedPath: string | null;
@@ -282,6 +330,7 @@ export function inspectAgentExecutableResolution(
     };
   }
   const configuredOverridePath = configuredExecutableOverride(def, configuredEnv);
+  const explicitZcodeAppPath = def.id === 'zcode' && hasExplicitZcodeAppPath(options);
   const candidates = [
     def.bin,
     ...(Array.isArray(def.fallbackBins) ? def.fallbackBins : []),
@@ -294,10 +343,13 @@ export function inspectAgentExecutableResolution(
       break;
     }
   }
-  const builtInPath = packagedBuiltInExecutable(def, configuredEnv);
+  const builtInPath = packagedBuiltInExecutable(def, configuredEnv, options);
   return {
     configuredOverridePath,
     pathResolvedPath,
-    selectedPath: configuredOverridePath || builtInPath || pathResolvedPath,
+    selectedPath:
+      configuredOverridePath ||
+      builtInPath ||
+      (explicitZcodeAppPath ? null : pathResolvedPath),
   };
 }

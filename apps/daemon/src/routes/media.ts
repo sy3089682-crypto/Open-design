@@ -74,7 +74,7 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
   const { MEDIA_PROVIDERS, IMAGE_MODELS, VIDEO_MODELS, AUDIO_MODELS_BY_KIND, MEDIA_ASPECTS, VIDEO_LENGTHS_SEC, AUDIO_DURATIONS_SEC, readMaskedConfig, writeConfig, generateMedia, createMediaTask, persistMediaTask, appendTaskProgress, notifyTaskWaiters, getLiveMediaTask, mediaTaskSnapshot, listMediaTasksByProject, listElevenLabsVoiceOptions } = ctx.media;
   const { readAppConfig, writeAppConfig } = ctx.appConfig;
   const { orbitService } = ctx.orbit;
-  const { openBrowser, openNativeFolderDialog } = ctx.nativeDialogs;
+  const { openBrowser, openNativeFolderDialog, openNativeZcodeAppDialog } = ctx.nativeDialogs;
   const { getProject } = ctx.projectStore;
   const { insertConversation, upsertMessage } = ctx.conversations;
   const { searchResearch, ResearchError } = ctx.research;
@@ -476,6 +476,23 @@ export function registerMediaRoutes(app: Express, ctx: RegisterMediaRoutesDeps) 
     }
     try {
       const selected = await openNativeFolderDialog();
+      res.json({ path: selected });
+    } catch (err: any) {
+      res
+        .status(500)
+        .json({ error: String(err && err.message ? err.message : err) });
+    }
+  });
+
+  // Native OS picker for the macOS ZCode.app bundle. `.app` packages are not
+  // selectable through the generic folder picker because Finder treats them as
+  // packages/files, even though the runtime later resolves a file inside them.
+  app.post('/api/dialog/open-zcode-app', async (req, res) => {
+    if (!isLocalSameOrigin(req, getResolvedPort())) {
+      return res.status(403).json({ error: 'cross-origin request rejected' });
+    }
+    try {
+      const selected = await openNativeZcodeAppDialog();
       res.json({ path: selected });
     } catch (err: any) {
       res

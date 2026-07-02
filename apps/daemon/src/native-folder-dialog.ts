@@ -3,6 +3,9 @@ export interface NativeFolderDialogCommand {
   args: string[];
 }
 
+const MACOS_ZCODE_APP_DIALOG_SCRIPT =
+  'POSIX path of (choose file with prompt "Select ZCode.app" of type {"app"})';
+
 const WINDOWS_FOLDER_DIALOG_SCRIPT = [
   'Add-Type -AssemblyName System.Windows.Forms;',
   '$owner = New-Object System.Windows.Forms.Form;',
@@ -29,11 +32,18 @@ export function buildWindowsFolderDialogCommand(): NativeFolderDialogCommand {
   };
 }
 
+export function buildMacZcodeAppDialogCommand(): NativeFolderDialogCommand {
+  return {
+    command: 'osascript',
+    args: ['-e', MACOS_ZCODE_APP_DIALOG_SCRIPT],
+  };
+}
+
 export function parseFolderDialogStdout(error: unknown, stdout: string): string | null {
   if (error) {
     return null;
   }
 
-  const selectedPath = stdout.trim();
+  const selectedPath = stdout.trim().replace(/\/$/, '');
   return selectedPath.length > 0 ? selectedPath : null;
 }

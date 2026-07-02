@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildMacZcodeAppDialogCommand,
   buildWindowsFolderDialogCommand,
   parseFolderDialogStdout,
 } from '../src/native-folder-dialog.js';
@@ -34,6 +35,21 @@ describe('native folder dialog helpers', () => {
 
   it('parses a selected folder path from stdout', () => {
     expect(parseFolderDialogStdout(null, 'C:\\Users\\Ada\\Project\r\n')).toBe('C:\\Users\\Ada\\Project');
+  });
+
+  it('builds the macOS ZCode.app package picker command', () => {
+    const command = buildMacZcodeAppDialogCommand();
+
+    expect(command.command).toBe('osascript');
+    expect(command.args).toContain('-e');
+    expect(command.args.join(' ')).toContain('choose file');
+    expect(command.args.join(' ')).toContain('of type {"app"}');
+  });
+
+  it('parses app package paths without a trailing slash', () => {
+    expect(parseFolderDialogStdout(null, '/Applications/ZCode.app/\n')).toBe(
+      '/Applications/ZCode.app',
+    );
   });
 
   it('returns null when the dialog is cancelled', () => {

@@ -76,6 +76,7 @@ import {
   validateRunToolBundleForAgent,
 } from '../run-tool-bundle.js';
 import type { DetectedAgent, RuntimeAgentDef } from '../runtimes/types.js';
+import type { AgentExecutableResolutionOptions } from '../runtimes/executables.js';
 import {
   countDesignSystemPreviewModules,
   countNewArtifacts,
@@ -254,7 +255,10 @@ export interface RegisterRunRoutesDeps {
     RUNTIME_DATA_DIR: string;
   };
   agents: {
-    detectAgents: (agentCliEnv?: Record<string, unknown>) => Promise<DetectedAgent[]>;
+    detectAgents: (
+      agentCliEnv?: Record<string, unknown>,
+      options?: AgentExecutableResolutionOptions,
+    ) => Promise<DetectedAgent[]>;
     getAgentDef: (agentId: string) => RuntimeAgentDef | null | undefined;
   };
   chat: {
@@ -565,6 +569,7 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
           : null;
         const agents = await detectAgents(
           toJsonRecord(appCfg.agentCliEnv),
+          { zcodeAppPath: appCfg.zcodeAppPath ?? null },
         ).catch((): DetectedAgent[] => []);
         const cfgAgentAvailable = cfgAgent
           ? agents.some((agent) => agent.id === cfgAgent && agent.available)
@@ -734,8 +739,13 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
       const appCfgForAnalytics = await readAppConfig(RUNTIME_DATA_DIR).catch(
         () => ({} as Record<string, unknown>),
       );
+      const analyticsZcodeAppPathRaw = (appCfgForAnalytics as { zcodeAppPath?: unknown })
+        .zcodeAppPath;
+      const analyticsZcodeAppPath =
+        typeof analyticsZcodeAppPathRaw === 'string' ? analyticsZcodeAppPathRaw : null;
       const detectedAgentsForAnalytics = await detectAgents(
         toJsonRecord((appCfgForAnalytics as { agentCliEnv?: unknown }).agentCliEnv),
+        { zcodeAppPath: analyticsZcodeAppPath },
       ).catch((): Array<{ id: string; available: boolean }> => []);
       const velaStatusForAnalytics = (() => {
         try {

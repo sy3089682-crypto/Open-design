@@ -6,6 +6,7 @@ import {
   rememberLiveModels,
 } from './models.js';
 import { applyAgentLaunchEnv, resolveAgentLaunch } from './launch.js';
+import type { AgentExecutableResolutionOptions } from './executables.js';
 import { spawnEnvForAgent } from './env.js';
 import { probeAgentAuthStatus } from './auth.js';
 import { agentCapabilities } from './capabilities.js';
@@ -191,6 +192,7 @@ async function probeCapabilities(
 async function probe(
   def: RuntimeAgentDef,
   configuredEnv: Record<string, string> = {},
+  options: AgentExecutableResolutionOptions = {},
 ): Promise<DetectedAgent> {
   // Detection must probe the exact path the runtime will spawn, not just the
   // PATH-visible shim. This is load-bearing for Codex under nvm/fnm/mise:
@@ -200,7 +202,7 @@ async function probe(
   // If detection probes the shim but chat/run spawns the native binary, the
   // UI incorrectly reports "not installed" until the user pins CODEX_BIN by
   // hand even though the real launch path is healthy.
-  const launch = resolveAgentLaunch(def, configuredEnv);
+  const launch = resolveAgentLaunch(def, configuredEnv, options);
   if (!launch.selectedPath || !launch.launchPath) {
     return unavailableAgent(def, [buildExecutableDiagnostic(def, configuredEnv)]);
   }
@@ -289,9 +291,10 @@ function stripFns(
 async function safeProbe(
   def: RuntimeAgentDef,
   configuredEnv: Record<string, string> = {},
+  options: AgentExecutableResolutionOptions = {},
 ): Promise<DetectedAgent> {
   try {
-    return await probe(def, configuredEnv);
+    return await probe(def, configuredEnv, options);
   } catch {
     // Fault isolation (issue #2297): one adapter's probe blowing up
     // — e.g. a synchronous filesystem throw during PATH walking on a
@@ -322,9 +325,12 @@ function rememberDetectedLiveModels(
 
 export async function detectAgents(
   configuredEnvByAgent: Record<string, Record<string, string>> = {},
+  options: AgentExecutableResolutionOptions = {},
 ) {
   const results = await Promise.all(
-    AGENT_DEFS.map((def) => safeProbe(def, configuredEnvByAgent?.[def.id] ?? {})),
+    AGENT_DEFS.map((def) =>
+      safeProbe(def, configuredEnvByAgent?.[def.id] ?? {}, options),
+    ),
   );
   // Refresh the validation cache from whatever we just surfaced to the UI
   // so /api/chat can accept any model the user could have just picked,
@@ -345,9 +351,10 @@ export async function detectAgents(
 // that don't care about incremental delivery (cache warm, analytics, chat).
 export async function* detectAgentsStream(
   configuredEnvByAgent: Record<string, Record<string, string>> = {},
+  options: AgentExecutableResolutionOptions = {},
 ): AsyncGenerator<DetectedAgent> {
   const tagged = AGENT_DEFS.map((def, index) =>
-    safeProbe(def, configuredEnvByAgent?.[def.id] ?? {}).then((agent) => {
+    safeProbe(def, configuredEnvByAgent?.[def.id] ?? {}, options).then((agent) => {
       rememberDetectedLiveModels(def, configuredEnvByAgent?.[def.id] ?? {}, agent);
       return { index, agent };
     }),
