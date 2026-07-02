@@ -53,3 +53,30 @@ export function parseFolderDialogStdout(error: unknown, stdout: string): string 
   const selectedPath = stdout.trim().replace(/\/$/, '');
   return selectedPath.length > 0 ? selectedPath : null;
 }
+
+function isAppleScriptUserCancel(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as {
+    code?: unknown;
+    message?: unknown;
+    stderr?: unknown;
+  };
+  if (candidate.code === 1) {
+    const detail = `${String(candidate.message ?? '')}\n${String(candidate.stderr ?? '')}`;
+    return /user canceled|用户已取消|ユーザによってキャンセル|cancelled|canceled/i.test(detail);
+  }
+  return false;
+}
+
+export function parseZcodeAppDialogStdout(error: unknown, stdout: string): string | null {
+  if (isAppleScriptUserCancel(error)) {
+    return null;
+  }
+  if (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`ZCode.app picker failed: ${message}`);
+  }
+
+  const selectedPath = stdout.trim().replace(/\/$/, '');
+  return selectedPath.length > 0 ? selectedPath : null;
+}

@@ -201,6 +201,7 @@ import {
   buildMacZcodeAppDialogCommand,
   buildWindowsFolderDialogCommand,
   parseFolderDialogStdout,
+  parseZcodeAppDialogStdout,
   supportsNativeZcodeAppDialog,
 } from './native-folder-dialog.js';
 import {
@@ -2959,12 +2960,25 @@ function openNativeZcodeAppDialog() {
   if (!supportsNativeZcodeAppDialog()) {
     return Promise.reject(new Error('ZCode.app picker is only supported on macOS'));
   }
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const command = buildMacZcodeAppDialogCommand();
     execFile(command.command, command.args, { timeout: 120_000 }, (err, stdout) => {
-      resolve(parseFolderDialogStdout(err, stdout));
+      try {
+        resolve(parseZcodeAppDialogStdout(err, stdout));
+      } catch (error) {
+        reject(error);
+      }
     });
   });
+}
+
+function createZcodeSetupErrorPayload(errorMessage) {
+  const serviceCode = classifyAgentServiceFailure(errorMessage);
+  if (serviceCode) {
+    return createSseErrorPayload(serviceCode, errorMessage, { retryable: true });
+  }
+
+  return createSseErrorPayload('AGENT_EXECUTION_FAILED', errorMessage, { retryable: false });
 }
 
 /**
@@ -8309,11 +8323,7 @@ export async function startServer({
           flushVisibleAgentStderr();
           agentStreamError = error instanceof Error ? error.message : String(error);
           clearInactivityWatchdog();
-          send('error', createSseErrorPayload(
-            'AGENT_AUTH_REQUIRED',
-            agentStreamError,
-            { retryable: true },
-          ));
+          send('error', createZcodeSetupErrorPayload(agentStreamError));
         }
         zcodeProtocolClient?.dispose?.();
         if (child && !child.killed) design.runs.signalChild(run, 'SIGTERM');

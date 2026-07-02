@@ -3,6 +3,7 @@ import {
   buildMacZcodeAppDialogCommand,
   buildWindowsFolderDialogCommand,
   parseFolderDialogStdout,
+  parseZcodeAppDialogStdout,
   supportsNativeZcodeAppDialog,
 } from '../src/native-folder-dialog.js';
 
@@ -65,5 +66,19 @@ describe('native folder dialog helpers', () => {
 
   it('returns null when the native dialog command fails', () => {
     expect(parseFolderDialogStdout(new Error('cancelled'), 'C:\\Users\\Ada\\Project\r\n')).toBeNull();
+  });
+
+  it('returns null when the ZCode.app picker is cancelled', () => {
+    const error = Object.assign(new Error('User canceled.'), { code: 1 });
+
+    expect(parseZcodeAppDialogStdout(error, '')).toBeNull();
+  });
+
+  it('throws when the ZCode.app picker command fails', () => {
+    const error = Object.assign(new Error('osascript timed out'), { code: null });
+
+    expect(() => parseZcodeAppDialogStdout(error, '')).toThrow(
+      'ZCode.app picker failed: osascript timed out',
+    );
   });
 });

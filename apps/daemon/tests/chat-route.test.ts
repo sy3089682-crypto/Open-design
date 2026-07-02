@@ -49,6 +49,7 @@ async function withFakeAgent<T>(
 ): Promise<T> {
   const dir = await fsp.mkdtemp(join(tmpdir(), 'od-chat-route-bin-'));
   const oldPath = process.env.PATH;
+  const oldZcodeBin = process.env.ZCODE_BIN;
   try {
     if (process.platform === 'win32') {
       const runner = join(dir, `${binName}-test-runner.cjs`);
@@ -57,15 +58,22 @@ async function withFakeAgent<T>(
         join(dir, `${binName}.cmd`),
         `@echo off\r\nnode "${runner}" %*\r\n`,
       );
+      if (binName === 'zcode') process.env.ZCODE_BIN = join(dir, `${binName}.cmd`);
     } else {
       const bin = join(dir, binName);
       await fsp.writeFile(bin, `#!/usr/bin/env node\n${script}`);
       await fsp.chmod(bin, 0o755);
+      if (binName === 'zcode') process.env.ZCODE_BIN = bin;
     }
     process.env.PATH = `${dir}${delimiter}${oldPath ?? ''}`;
     return await run();
   } finally {
     process.env.PATH = oldPath;
+    if (oldZcodeBin == null) {
+      delete process.env.ZCODE_BIN;
+    } else {
+      process.env.ZCODE_BIN = oldZcodeBin;
+    }
     killProcessesUsingPath(dir);
     await fsp.rm(dir, { recursive: true, force: true });
   }
@@ -2401,13 +2409,17 @@ process.exit(0);
 
     const previousTracePath = process.env.OD_ZCODE_FAKE_TRACE_PATH;
     const configResponse = await fetch(`${baseUrl}/api/app-config`);
-    const previousConfig = await configResponse.json() as { config?: { agentCliEnv?: unknown } };
+    const previousConfig = await configResponse.json() as {
+      config?: { agentCliEnv?: unknown; zcodeAppPath?: unknown };
+    };
     const hadPreviousAgentCliEnv = Object.prototype.hasOwnProperty.call(previousConfig.config ?? {}, 'agentCliEnv');
     const previousAgentCliEnv = previousConfig.config?.agentCliEnv;
+    const hadPreviousZcodeAppPath = Object.prototype.hasOwnProperty.call(previousConfig.config ?? {}, 'zcodeAppPath');
+    const previousZcodeAppPath = previousConfig.config?.zcodeAppPath;
     await fetch(`${baseUrl}/api/app-config`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ agentCliEnv: {} }),
+      body: JSON.stringify({ agentCliEnv: {}, zcodeAppPath: null }),
     });
     process.env.HOME = zcodeHome;
     process.env.USERPROFILE = zcodeHome;
@@ -2616,6 +2628,98 @@ setInterval(() => {}, 1000);
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           agentCliEnv: hadPreviousAgentCliEnv ? previousAgentCliEnv : {},
+          zcodeAppPath: hadPreviousZcodeAppPath ? previousZcodeAppPath : null,
+        }),
+      });
+    }
+  });
+
+  it('classifies ZCode setup failures as execution errors instead of auth prompts', async () => {
+    const zcodeHome = mkdtempSync(join(tmpdir(), 'od-zcode-http-home-'));
+    tempDirs.push(zcodeHome);
+    mkdirSync(join(zcodeHome, '.zcode', 'v2'), { recursive: true });
+    writeFileSync(
+      join(zcodeHome, '.zcode', 'v2', 'config.json'),
+      JSON.stringify({
+        provider: {
+          'builtin:bigmodel': {
+            kind: 'anthropic',
+            source: 'custom',
+            options: {
+              baseURL: 'https://open.bigmodel.cn/api/anthropic',
+            },
+            models: { 'GLM-5.2': {} },
+          },
+        },
+      }),
+      'utf8',
+    );
+
+    const configResponse = await fetch(`${baseUrl}/api/app-config`);
+    const previousConfig = await configResponse.json() as {
+      config?: { agentCliEnv?: unknown; zcodeAppPath?: unknown };
+    };
+    const hadPreviousAgentCliEnv = Object.prototype.hasOwnProperty.call(previousConfig.config ?? {}, 'agentCliEnv');
+    const previousAgentCliEnv = previousConfig.config?.agentCliEnv;
+    const hadPreviousZcodeAppPath = Object.prototype.hasOwnProperty.call(previousConfig.config ?? {}, 'zcodeAppPath');
+    const previousZcodeAppPath = previousConfig.config?.zcodeAppPath;
+    await fetch(`${baseUrl}/api/app-config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentCliEnv: {}, zcodeAppPath: null }),
+    });
+    process.env.HOME = zcodeHome;
+    process.env.USERPROFILE = zcodeHome;
+
+    try {
+      await withFakeAgent(
+        'zcode',
+        `
+if (process.argv[2] === '--version') {
+  console.log('zcode 0.14.9');
+  process.exit(0);
+}
+if (process.argv[2] !== 'app-server') {
+  console.error('unexpected args: ' + process.argv.slice(2).join(' '));
+  process.exit(1);
+}
+process.on('SIGTERM', () => process.exit(0));
+setInterval(() => {}, 1000);
+`,
+        async () => {
+          const createResponse = await fetch(`${baseUrl}/api/runs`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              agentId: 'zcode',
+              message: 'hello',
+            }),
+          });
+          expect(createResponse.status).toBe(202);
+          const { runId } = await createResponse.json() as { runId: string };
+
+          const eventsController = new AbortController();
+          const eventsResponse = await fetch(`${baseUrl}/api/runs/${runId}/events`, {
+            signal: eventsController.signal,
+          });
+          const eventsBody = await readSseUntil(eventsResponse, 'event: error');
+          eventsController.abort();
+          const statusBody = await waitForRunStatus(baseUrl, runId);
+
+          expect(eventsBody).toContain('event: error');
+          expect(eventsBody).toContain('AGENT_EXECUTION_FAILED');
+          expect(eventsBody).toContain('does not have a saved API key');
+          expect(eventsBody).not.toContain('AGENT_AUTH_REQUIRED');
+          expect(statusBody.status).toBe('failed');
+        },
+      );
+    } finally {
+      await fetch(`${baseUrl}/api/app-config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agentCliEnv: hadPreviousAgentCliEnv ? previousAgentCliEnv : {},
+          zcodeAppPath: hadPreviousZcodeAppPath ? previousZcodeAppPath : null,
         }),
       });
     }
