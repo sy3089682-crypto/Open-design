@@ -323,6 +323,7 @@ export const zhTW: Dict = {
   "settings.testUnknown": "測試失敗：{detail}",
   "settings.agentInstall.install": "安裝",
   "settings.agentInstall.docs": "文件",
+  "settings.agentInstall.configurePath": "設定路徑",
   "settings.zcodeAppPathTitle": "ZCode app",
   "settings.zcodeAppPathHint":
     "如果 ZCode.app 沒有安裝在 /Applications 或 ~/Applications，請選擇這個 app。Open Design 會在 app 內部找到隨附的 CLI。",
@@ -477,6 +478,7 @@ export const zhTW: Dict = {
   "settings.cliEnvCodexBin": "Codex 可執行檔路徑",
   "settings.cliEnvCodexBaseUrl": "Codex/OpenAI proxy base URL",
   "settings.cliEnvCodexApiKey": "Codex/OpenAI CLI API key",
+  "settings.cliEnvZcodeBin": "ZCode 可執行檔路徑",
   "settings.modelCustom": "自訂（在下方填寫）…",
   "settings.modelCustomLabel": "自訂模型 id",
   "settings.modelCustomPlaceholder": "例如 anthropic/claude-sonnet-4-6",
