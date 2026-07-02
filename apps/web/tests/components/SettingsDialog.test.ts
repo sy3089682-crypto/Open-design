@@ -557,6 +557,7 @@ describe('SettingsDialog agent CLI env settings', () => {
       agentCliEnv: {
         claude: { CLAUDE_CONFIG_DIR: '~/.claude-pending' },
       },
+      zcodeAppPath: null,
     });
   });
 
@@ -570,6 +571,7 @@ describe('SettingsDialog agent CLI env settings', () => {
     expect(agentRefreshOptionsForConfig(config)).toEqual({
       throwOnError: true,
       agentCliEnv: {},
+      zcodeAppPath: null,
     });
   });
 });

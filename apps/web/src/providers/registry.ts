@@ -2055,6 +2055,17 @@ export async function openFolderDialog(): Promise<string | null> {
   }
 }
 
+export async function openZcodeAppDialog(): Promise<string | null> {
+  try {
+    const resp = await fetch('/api/dialog/open-zcode-app', { method: 'POST' });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    return typeof data.path === 'string' && data.path.length > 0 ? data.path : null;
+  } catch {
+    return null;
+  }
+}
+
 // Probe whether a local directory still exists on disk. Used by the composer
 // to flag a working directory in red the moment its folder is deleted.
 export async function dirExists(path: string): Promise<boolean> {

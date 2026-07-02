@@ -82,6 +82,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   agentModels: {},
   agentCliEnv: {},
   agentCliEnvIntent: {},
+  zcodeAppPath: null,
   pet: DEFAULT_PET,
   notifications: DEFAULT_NOTIFICATIONS,
   orbit: DEFAULT_ORBIT,
@@ -668,6 +669,7 @@ const DAEMON_OWNED_KEYS = new Set<keyof AppConfig>([
   'installationId',
   'telemetry',
   'privacyDecisionAt',
+  'zcodeAppPath',
 ]);
 
 const AGENT_CLI_SECRET_ENV_KEYS = new Set([
@@ -724,6 +726,9 @@ export function mergeDaemonConfig(
   }
   next.agentCliEnv = daemonConfig.agentCliEnv ?? {};
   next.agentCliEnvIntent = daemonConfig.agentCliEnvIntent ?? {};
+  if (daemonConfig.zcodeAppPath !== undefined) {
+    next.zcodeAppPath = daemonConfig.zcodeAppPath ?? null;
+  }
   if (daemonConfig.disabledSkills !== undefined) {
     next.disabledSkills = daemonConfig.disabledSkills;
   }
@@ -889,6 +894,7 @@ export async function syncConfigToDaemon(
     agentModels: config.agentModels,
     agentCliEnv: config.agentCliEnv,
     agentCliEnvIntent: config.agentCliEnvIntent,
+    zcodeAppPath: config.zcodeAppPath ?? null,
     skillId: config.skillId,
     designSystemId: config.designSystemId,
     disabledSkills: config.disabledSkills,

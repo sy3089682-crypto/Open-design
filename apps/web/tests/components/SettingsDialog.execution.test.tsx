@@ -19,6 +19,7 @@ const {
   importGitHubDesignSystemMock,
   fetchProviderModelsMock,
   fetchLatestGithubReleaseInfoMock,
+  openZcodeAppDialogMock,
   openExternalUrlMock,
   analyticsTrackMock,
 } = vi.hoisted(() => ({
@@ -36,6 +37,7 @@ const {
   importGitHubDesignSystemMock: vi.fn(),
   fetchProviderModelsMock: vi.fn(),
   fetchLatestGithubReleaseInfoMock: vi.fn(),
+  openZcodeAppDialogMock: vi.fn(),
   openExternalUrlMock: vi.fn(),
   analyticsTrackMock: vi.fn(),
 }));
@@ -68,6 +70,7 @@ vi.mock('../../src/providers/registry', async () => {
     importLocalDesignSystem: importLocalDesignSystemMock,
     importGitHubDesignSystem: importGitHubDesignSystemMock,
     fetchLatestGithubReleaseInfo: fetchLatestGithubReleaseInfoMock,
+    openZcodeAppDialog: openZcodeAppDialogMock,
     openExternalUrl: openExternalUrlMock,
     codexPetSpritesheetUrl: (pet: { spritesheetUrl: string }) => pet.spritesheetUrl,
   };
@@ -326,6 +329,7 @@ beforeEach(() => {
   importLocalDesignSystemMock.mockReset();
   importGitHubDesignSystemMock.mockReset();
   fetchProviderModelsMock.mockReset();
+  openZcodeAppDialogMock.mockReset();
   openExternalUrlMock.mockReset();
   analyticsTrackMock.mockReset();
   notificationPermissionMock.mockReturnValue('default');
@@ -355,6 +359,7 @@ beforeEach(() => {
   }));
   fetchLatestGithubReleaseInfoMock.mockReset();
   fetchLatestGithubReleaseInfoMock.mockResolvedValue(null);
+  openZcodeAppDialogMock.mockResolvedValue(null);
   openExternalUrlMock.mockResolvedValue(true);
   importLocalDesignSystemMock.mockResolvedValue({
     designSystem: {
@@ -2040,6 +2045,7 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
     expect(onRefreshAgents).toHaveBeenCalledWith({
       throwOnError: true,
       agentCliEnv: {},
+      zcodeAppPath: null,
     });
     expect(rescanButton.disabled).toBe(true);
     expect(screen.getByText('Scanning...')).toBeTruthy();
@@ -2116,6 +2122,7 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
       expect(onRefreshAgents).toHaveBeenCalledWith({
         throwOnError: true,
         agentCliEnv: {},
+        zcodeAppPath: null,
       });
     });
   });
@@ -2148,6 +2155,7 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
       expect(onRefreshAgents).toHaveBeenCalledWith({
         throwOnError: true,
         agentCliEnv: {},
+        zcodeAppPath: null,
       });
     });
   });
@@ -2182,7 +2190,7 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
     );
   });
 
-  it('lets users configure a custom zcode path from the unavailable agent list', async () => {
+  it('lets users choose ZCode.app without exposing the internal executable path', async () => {
     const unavailableZcode: AgentInfo = {
       id: 'zcode',
       name: 'ZCode',
@@ -2191,33 +2199,71 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
       version: null,
       models: [],
     };
+    openZcodeAppDialogMock.mockResolvedValue('/Custom Apps/ZCode.app');
+    const refreshedZcode: AgentInfo = {
+      ...unavailableZcode,
+      available: true,
+      version: '1.0.0',
+      models: [{ id: 'default', label: 'Default' }],
+    };
+    const onRefreshAgents = vi.fn<OnRefreshAgents>().mockResolvedValue([
+      availableAgents[0]!,
+      refreshedZcode,
+    ]);
     const { onPersist } = renderSettingsDialog(
       { mode: 'daemon', agentId: 'codex' },
-      { agents: [availableAgents[0]!, unavailableZcode] },
+      { agents: [availableAgents[0]!, unavailableZcode], onRefreshAgents },
     );
 
     fireEvent.click(screen.getByRole('tab', { name: /Local CLI.*1 installed/i }));
     fireEvent.click(screen.getByText('Available to install (1)'));
-    fireEvent.click(screen.getByRole('button', { name: 'Configure path' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose ZCode.app' }));
 
-    const zcodePathInput = await screen.findByLabelText('ZCode executable path');
-    fireEvent.change(zcodePathInput, {
-      target: { value: ' /Applications/ZCode.app/Contents/Resources/glm/zcode.cjs ' },
+    expect(screen.queryByRole('button', { name: 'Configure path' })).toBeNull();
+    expect(screen.queryByLabelText('ZCode executable path')).toBeNull();
+    await waitFor(() => {
+      expect(onRefreshAgents).toHaveBeenCalledWith({
+        throwOnError: true,
+        agentCliEnv: {},
+        zcodeAppPath: '/Custom Apps/ZCode.app',
+      });
     });
-
     await waitForPersist(
       onPersist,
       expect.objectContaining({
         mode: 'daemon',
         agentId: 'zcode',
-        agentCliEnv: {
-          zcode: {
-            ZCODE_BIN: '/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs',
-          },
-        },
+        zcodeAppPath: '/Custom Apps/ZCode.app',
       }),
       {},
     );
+  });
+
+  it('rejects a non-ZCode app bundle before saving or rescanning', async () => {
+    const unavailableZcode: AgentInfo = {
+      id: 'zcode',
+      name: 'ZCode',
+      bin: 'zcode',
+      available: false,
+      version: null,
+      models: [],
+    };
+    openZcodeAppDialogMock.mockResolvedValue('/Applications/Claude.app');
+    const onRefreshAgents = vi.fn<OnRefreshAgents>();
+    const { onPersist } = renderSettingsDialog(
+      { mode: 'daemon', agentId: 'codex' },
+      { agents: [availableAgents[0]!, unavailableZcode], onRefreshAgents },
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Local CLI.*1 installed/i }));
+    fireEvent.click(screen.getByText('Available to install (1)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose ZCode.app' }));
+
+    await screen.findByText(
+      'Choose ZCode.app. Current selection: /Applications/Claude.app.',
+    );
+    expect(onRefreshAgents).not.toHaveBeenCalled();
+    expect(onPersist).not.toHaveBeenCalled();
   });
 
   it('disables Local CLI mode when the daemon is offline', () => {

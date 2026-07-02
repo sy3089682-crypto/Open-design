@@ -1256,11 +1256,24 @@ function AppInner() {
   );
 
   const refreshAgents = useCallback(
-    async (options?: { throwOnError?: boolean; agentCliEnv?: AppConfig['agentCliEnv'] }) => {
-      if (options && Object.prototype.hasOwnProperty.call(options, 'agentCliEnv')) {
+    async (options?: {
+      throwOnError?: boolean;
+      agentCliEnv?: AppConfig['agentCliEnv'];
+      zcodeAppPath?: AppConfig['zcodeAppPath'];
+    }) => {
+      if (
+        options &&
+        (Object.prototype.hasOwnProperty.call(options, 'agentCliEnv') ||
+          Object.prototype.hasOwnProperty.call(options, 'zcodeAppPath'))
+      ) {
         const nextConfig = clearStaleAmrModelChoiceOnProfileChange(config, {
           ...config,
-          agentCliEnv: options.agentCliEnv ?? {},
+          agentCliEnv: Object.prototype.hasOwnProperty.call(options, 'agentCliEnv')
+            ? options.agentCliEnv ?? {}
+            : config.agentCliEnv ?? {},
+          zcodeAppPath: Object.prototype.hasOwnProperty.call(options, 'zcodeAppPath')
+            ? options.zcodeAppPath ?? null
+            : config.zcodeAppPath ?? null,
         });
         amrModelsRef.current = null;
         saveConfig(nextConfig);

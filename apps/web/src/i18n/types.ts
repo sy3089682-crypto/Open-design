@@ -403,6 +403,15 @@ export interface Dict {
   'settings.cliEnvCodexBaseUrl': string;
   'settings.cliEnvCodexApiKey': string;
   'settings.cliEnvZcodeBin': string;
+  'settings.zcodeAppPathTitle': string;
+  'settings.zcodeAppPathHint': string;
+  'settings.zcodeAppPathAuto': string;
+  'settings.zcodeAppPathChoose': string;
+  'settings.zcodeAppPathSelected': string;
+  'settings.zcodeAppPathSelectedPending': string;
+  'settings.zcodeAppPathNoSelection': string;
+  'settings.zcodeAppPathInvalid': string;
+  'settings.zcodeAppPathPickerError': string;
   'settings.modelCustom': string;
   'settings.modelCustomLabel': string;
   'settings.modelCustomPlaceholder': string;

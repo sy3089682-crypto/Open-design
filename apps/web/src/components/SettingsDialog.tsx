@@ -116,6 +116,7 @@ import {
   fetchDesignTemplates,
   fetchLatestGithubReleaseInfo,
   openExternalUrl,
+  openZcodeAppDialog,
 } from '../providers/registry';
 import { MEDIA_PROVIDERS } from '../media/models';
 import { useByokImageModelOptions, useByokVideoModelOptions, useByokSpeechModelOptions } from '../media/aihubmix-image-models';
@@ -265,6 +266,7 @@ interface Props {
 export interface AgentRefreshOptions {
   throwOnError?: boolean;
   agentCliEnv?: AppConfig['agentCliEnv'];
+  zcodeAppPath?: AppConfig['zcodeAppPath'];
 }
 
 // When AMR sign-in completes, vela's live `models` catalog can lag the
@@ -333,6 +335,11 @@ function sanitizeHttpsUrl(url: string | undefined): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function isZcodeAppPath(path: string): boolean {
+  const normalized = path.trim().replace(/[\\/]+$/, '');
+  return /(^|[/\\])ZCode\.app$/i.test(normalized);
 }
 
 type RescanNotice =
@@ -678,12 +685,6 @@ const AGENT_CLI_ENV_FIELDS = [
     placeholder: 'Paste OPENAI_API_KEY',
     secret: true,
   },
-  {
-    agentId: 'zcode',
-    envKey: 'ZCODE_BIN',
-    labelKey: 'settings.cliEnvZcodeBin',
-    placeholder: '/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs',
-  },
 ] as const;
 
 function defaultApiProtocolConfig(protocol: ApiProtocol): ApiProtocolConfig {
@@ -958,6 +959,7 @@ export function agentRefreshOptionsForConfig(cfg: AppConfig): AgentRefreshOption
   return {
     throwOnError: true,
     agentCliEnv: cfg.agentCliEnv ?? {},
+    zcodeAppPath: cfg.zcodeAppPath ?? null,
   };
 }
 
@@ -1230,6 +1232,7 @@ export function SettingsDialog({
   const [agentRescanRunning, setAgentRescanRunning] = useState(false);
   const [agentRescanNotice, setAgentRescanNotice] =
     useState<RescanNotice | null>(null);
+  const [zcodeAppNotice, setZcodeAppNotice] = useState<string | null>(null);
   const [agentTestState, setAgentTestState] = useState<TestState>({
     status: 'idle',
   });
@@ -1692,6 +1695,46 @@ export function SettingsDialog({
       setAgentRescanRunning(false);
     }
   };
+  const chooseZcodeApp = async () => {
+    setZcodeAppNotice(null);
+    const selected = await openZcodeAppDialog();
+    if (!selected) {
+      setZcodeAppNotice(t('settings.zcodeAppPathNoSelection'));
+      return;
+    }
+    if (!isZcodeAppPath(selected)) {
+      setZcodeAppNotice(t('settings.zcodeAppPathInvalid', { path: selected }));
+      return;
+    }
+    const next: AppConfig = {
+      ...cfg,
+      mode: 'daemon',
+      agentId: 'zcode',
+      zcodeAppPath: selected,
+    };
+    setCfg(next);
+    setAgentRescanRunning(true);
+    setAgentRescanNotice(null);
+    try {
+      const refreshed = await onRefreshAgents(agentRefreshOptionsForConfig(next));
+      const nextAgents = Array.isArray(refreshed) ? refreshed : agents;
+      const zcode = nextAgents.find((agent) => agent.id === 'zcode');
+      setAgentRescanNotice({
+        kind: 'success',
+        count: nextAgents.filter((agent) => agent.available).length,
+      });
+      setZcodeAppNotice(
+        zcode?.available
+          ? t('settings.zcodeAppPathSelected', { path: selected })
+          : t('settings.zcodeAppPathSelectedPending', { path: selected }),
+      );
+    } catch {
+      setAgentRescanNotice({ kind: 'error' });
+      setZcodeAppNotice(t('settings.zcodeAppPathPickerError'));
+    } finally {
+      setAgentRescanRunning(false);
+    }
+  };
   const attributedAmrSettingsUrl = (
     url: string,
     sourceDetail: TrackingAmrEntrySource,
@@ -1851,6 +1894,7 @@ export function SettingsDialog({
           model: choice.model || undefined,
           reasoning: choice.reasoning || undefined,
           agentCliEnv: cfg.agentCliEnv ?? {},
+          zcodeAppPath: cfg.zcodeAppPath ?? null,
         },
         controller.signal,
       );
@@ -3977,6 +4021,34 @@ export function SettingsDialog({
                                 />
                               ))}
                               {active ? renderAgentModelConfig(a) : null}
+                              {active && a.id === 'zcode' ? (
+                                <div className="agent-cli-env" data-testid="settings-zcode-app-path">
+                                  <div className="agent-cli-env-body">
+                                    <div className="agent-card-model-summary">
+                                      <span>{t('settings.zcodeAppPathTitle')}</span>
+                                      <strong>
+                                        {cfg.zcodeAppPath?.trim() || t('settings.zcodeAppPathAuto')}
+                                      </strong>
+                                    </div>
+                                    <p className="hint">{t('settings.zcodeAppPathHint')}</p>
+                                    <div className="settings-test-actions-row">
+                                      <button
+                                        type="button"
+                                        className="agent-card-link agent-card-link--ghost"
+                                        onClick={() => void chooseZcodeApp()}
+                                        disabled={agentRescanRunning}
+                                      >
+                                        {t('settings.zcodeAppPathChoose')}
+                                      </button>
+                                    </div>
+                                    {zcodeAppNotice ? (
+                                      <p className="hint" role="status">
+                                        {zcodeAppNotice}
+                                      </p>
+                                    ) : null}
+                                  </div>
+                                </div>
+                              ) : null}
                             </div>
                           );
                           if (active && agentTestState.status !== 'idle') {
@@ -4095,7 +4167,13 @@ export function SettingsDialog({
                           const hasCliEnvPathField = AGENT_CLI_ENV_FIELDS.some(
                             (field) => field.agentId === a.id,
                           );
-                          const hasLinks = Boolean(installUrl || docsUrl || hasCliEnvPathField);
+                          const hasZcodeAppPicker = a.id === 'zcode';
+                          const hasLinks = Boolean(
+                            installUrl ||
+                            docsUrl ||
+                            hasCliEnvPathField ||
+                            hasZcodeAppPicker,
+                          );
                           const description = AGENT_SHORT_DESCRIPTIONS[a.id];
                           const agentName = displayAgentName(a);
                           const diagnosticHandlers = diagnosticHandlersForAgent(a);
@@ -4165,7 +4243,22 @@ export function SettingsDialog({
                                         {t('settings.agentInstall.configurePath')}
                                       </button>
                                     ) : null}
+                                    {hasZcodeAppPicker ? (
+                                      <button
+                                        type="button"
+                                        className="agent-card-link agent-card-link--ghost"
+                                        onClick={() => void chooseZcodeApp()}
+                                        disabled={agentRescanRunning}
+                                      >
+                                        {t('settings.zcodeAppPathChoose')}
+                                      </button>
+                                    ) : null}
                                   </div>
+                                ) : null}
+                                {hasZcodeAppPicker && zcodeAppNotice ? (
+                                  <p className="hint" role="status">
+                                    {zcodeAppNotice}
+                                  </p>
                                 ) : null}
                               </div>
                               {/* Why is it unavailable? not-on-path vs a broken
