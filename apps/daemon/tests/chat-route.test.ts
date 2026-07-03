@@ -35,6 +35,7 @@ import { getAgentDef } from '../src/agents.js';
 import { readMemoryConfig, writeMemoryConfig } from '../src/memory.js';
 import { upsertMessage } from '../src/db.js';
 import { renderCodexImagegenOverride } from '../src/prompts/system.js';
+import { resolveSandboxRuntimeConfig } from '../src/sandbox-mode.js';
 
 const FAKE_VELA_FIXTURE = resolve(process.cwd(), 'tests', 'fixtures', 'fake-vela.mjs');
 
@@ -2385,9 +2386,12 @@ process.exit(0);
   });
 
   it('streams a ZCode app-server turn through the daemon run HTTP boundary', async () => {
-    const zcodeHome = mkdtempSync(join(tmpdir(), 'od-zcode-http-home-'));
-    const tracePath = join(zcodeHome, 'trace.jsonl');
-    tempDirs.push(zcodeHome);
+    const daemonHome = mkdtempSync(join(tmpdir(), 'od-zcode-http-home-'));
+    const dataDir = process.env.OD_DATA_DIR;
+    if (!dataDir) throw new Error('OD_DATA_DIR is required for daemon sandbox tests');
+    const zcodeHome = resolveSandboxRuntimeConfig(true, dataDir).roots.agentHomeDir;
+    const tracePath = join(daemonHome, 'trace.jsonl');
+    tempDirs.push(daemonHome);
     mkdirSync(join(zcodeHome, '.zcode', 'v2'), { recursive: true });
     writeFileSync(
       join(zcodeHome, '.zcode', 'v2', 'config.json'),
@@ -2408,6 +2412,7 @@ process.exit(0);
     );
 
     const previousTracePath = process.env.OD_ZCODE_FAKE_TRACE_PATH;
+    const previousSandboxMode = process.env.OD_SANDBOX_MODE;
     const configResponse = await fetch(`${baseUrl}/api/app-config`);
     const previousConfig = await configResponse.json() as {
       config?: { agentCliEnv?: unknown; zcodeAppPath?: unknown };
@@ -2421,8 +2426,9 @@ process.exit(0);
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ agentCliEnv: {}, zcodeAppPath: null }),
     });
-    process.env.HOME = zcodeHome;
-    process.env.USERPROFILE = zcodeHome;
+    process.env.OD_SANDBOX_MODE = '1';
+    process.env.HOME = daemonHome;
+    process.env.USERPROFILE = daemonHome;
     process.env.OD_ZCODE_FAKE_TRACE_PATH = tracePath;
 
     try {
@@ -2623,6 +2629,11 @@ setInterval(() => {}, 1000);
       } else {
         process.env.OD_ZCODE_FAKE_TRACE_PATH = previousTracePath;
       }
+      if (previousSandboxMode == null) {
+        delete process.env.OD_SANDBOX_MODE;
+      } else {
+        process.env.OD_SANDBOX_MODE = previousSandboxMode;
+      }
       await fetch(`${baseUrl}/api/app-config`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -2635,8 +2646,11 @@ setInterval(() => {}, 1000);
   });
 
   it('classifies ZCode setup failures as execution errors instead of auth prompts', async () => {
-    const zcodeHome = mkdtempSync(join(tmpdir(), 'od-zcode-http-home-'));
-    tempDirs.push(zcodeHome);
+    const daemonHome = mkdtempSync(join(tmpdir(), 'od-zcode-http-home-'));
+    const dataDir = process.env.OD_DATA_DIR;
+    if (!dataDir) throw new Error('OD_DATA_DIR is required for daemon sandbox tests');
+    const zcodeHome = resolveSandboxRuntimeConfig(true, dataDir).roots.agentHomeDir;
+    tempDirs.push(daemonHome);
     mkdirSync(join(zcodeHome, '.zcode', 'v2'), { recursive: true });
     writeFileSync(
       join(zcodeHome, '.zcode', 'v2', 'config.json'),
@@ -2655,6 +2669,7 @@ setInterval(() => {}, 1000);
       'utf8',
     );
 
+    const previousSandboxMode = process.env.OD_SANDBOX_MODE;
     const configResponse = await fetch(`${baseUrl}/api/app-config`);
     const previousConfig = await configResponse.json() as {
       config?: { agentCliEnv?: unknown; zcodeAppPath?: unknown };
@@ -2668,8 +2683,9 @@ setInterval(() => {}, 1000);
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ agentCliEnv: {}, zcodeAppPath: null }),
     });
-    process.env.HOME = zcodeHome;
-    process.env.USERPROFILE = zcodeHome;
+    process.env.OD_SANDBOX_MODE = '1';
+    process.env.HOME = daemonHome;
+    process.env.USERPROFILE = daemonHome;
 
     try {
       await withFakeAgent(
@@ -2714,6 +2730,11 @@ setInterval(() => {}, 1000);
         },
       );
     } finally {
+      if (previousSandboxMode == null) {
+        delete process.env.OD_SANDBOX_MODE;
+      } else {
+        process.env.OD_SANDBOX_MODE = previousSandboxMode;
+      }
       await fetch(`${baseUrl}/api/app-config`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },

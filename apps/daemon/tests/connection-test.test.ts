@@ -25,6 +25,7 @@ import {
 import { listProviderModels } from '../src/integrations/provider-models.js';
 import { startServer } from '../src/server.js';
 import { rememberLiveModels } from '../src/runtimes/models.js';
+import { resolveSandboxRuntimeConfig } from '../src/sandbox-mode.js';
 
 type FetchInput = Parameters<typeof fetch>[0];
 type FetchInit = Parameters<typeof fetch>[1];
@@ -68,6 +69,7 @@ async function withFakeAgent<T>(
 ): Promise<T> {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'od-conn-test-bin-'));
   const oldPath = process.env.PATH;
+  const oldZcodeBin = process.env.ZCODE_BIN;
   try {
     if (process.platform === 'win32') {
       const runner = path.join(dir, `${binName}-test-runner.cjs`);
@@ -76,15 +78,19 @@ async function withFakeAgent<T>(
         path.join(dir, `${binName}.cmd`),
         `@echo off\r\nnode "${runner}" %*\r\n`,
       );
+      if (binName === 'zcode') process.env.ZCODE_BIN = path.join(dir, `${binName}.cmd`);
     } else {
       const bin = path.join(dir, binName);
       await fsp.writeFile(bin, `#!/usr/bin/env node\n${script}`);
       await fsp.chmod(bin, 0o755);
+      if (binName === 'zcode') process.env.ZCODE_BIN = bin;
     }
     process.env.PATH = `${dir}${path.delimiter}${oldPath ?? ''}`;
     return await run();
   } finally {
     process.env.PATH = oldPath;
+    if (oldZcodeBin === undefined) delete process.env.ZCODE_BIN;
+    else process.env.ZCODE_BIN = oldZcodeBin;
     await fsp.rm(dir, { recursive: true, force: true });
   }
 }
@@ -157,16 +163,27 @@ async function withFakeZcode<T>(script: string, run: () => Promise<T>): Promise<
   return withFakeAgent('zcode', script, run);
 }
 
-async function withFakeZcodeSavedConfig<T>(run: (tracePath: string) => Promise<T>): Promise<T> {
-  const home = await fsp.mkdtemp(path.join(os.tmpdir(), 'od-conn-test-zcode-home-'));
+async function withFakeZcodeSavedConfig<T>(
+  run: (tracePath: string) => Promise<T>,
+  options: { sandboxHome?: boolean } = {},
+): Promise<T> {
+  const daemonHome = await fsp.mkdtemp(path.join(os.tmpdir(), 'od-conn-test-zcode-home-'));
+  const dataDir = options.sandboxHome
+    ? await fsp.mkdtemp(path.join(os.tmpdir(), 'od-conn-test-zcode-data-'))
+    : null;
+  const zcodeHome = dataDir
+    ? resolveSandboxRuntimeConfig(true, dataDir).roots.agentHomeDir
+    : daemonHome;
   const oldHome = process.env.HOME;
   const oldUserProfile = process.env.USERPROFILE;
   const oldTracePath = process.env.OD_ZCODE_FAKE_TRACE_PATH;
-  const tracePath = path.join(home, 'trace.jsonl');
+  const oldSandboxMode = process.env.OD_SANDBOX_MODE;
+  const oldDataDir = process.env.OD_DATA_DIR;
+  const tracePath = path.join(daemonHome, 'trace.jsonl');
   try {
-    await fsp.mkdir(path.join(home, '.zcode', 'v2'), { recursive: true });
+    await fsp.mkdir(path.join(zcodeHome, '.zcode', 'v2'), { recursive: true });
     await fsp.writeFile(
-      path.join(home, '.zcode', 'v2', 'config.json'),
+      path.join(zcodeHome, '.zcode', 'v2', 'config.json'),
       JSON.stringify({
         provider: {
           'builtin:bigmodel': {
@@ -182,9 +199,13 @@ async function withFakeZcodeSavedConfig<T>(run: (tracePath: string) => Promise<T
       }),
       'utf8',
     );
-    process.env.HOME = home;
-    process.env.USERPROFILE = home;
+    process.env.HOME = daemonHome;
+    process.env.USERPROFILE = daemonHome;
     process.env.OD_ZCODE_FAKE_TRACE_PATH = tracePath;
+    if (dataDir) {
+      process.env.OD_SANDBOX_MODE = '1';
+      process.env.OD_DATA_DIR = dataDir;
+    }
     return await run(tracePath);
   } finally {
     if (oldHome === undefined) delete process.env.HOME;
@@ -193,7 +214,12 @@ async function withFakeZcodeSavedConfig<T>(run: (tracePath: string) => Promise<T
     else process.env.USERPROFILE = oldUserProfile;
     if (oldTracePath === undefined) delete process.env.OD_ZCODE_FAKE_TRACE_PATH;
     else process.env.OD_ZCODE_FAKE_TRACE_PATH = oldTracePath;
-    await fsp.rm(home, { recursive: true, force: true });
+    if (oldSandboxMode === undefined) delete process.env.OD_SANDBOX_MODE;
+    else process.env.OD_SANDBOX_MODE = oldSandboxMode;
+    if (oldDataDir === undefined) delete process.env.OD_DATA_DIR;
+    else process.env.OD_DATA_DIR = oldDataDir;
+    await fsp.rm(daemonHome, { recursive: true, force: true });
+    if (dataDir) await fsp.rm(dataDir, { recursive: true, force: true });
   }
 }
 
@@ -2426,6 +2452,7 @@ setInterval(() => {}, 1000);
         ]);
       },
       ),
+      { sandboxHome: true },
     );
   });
 

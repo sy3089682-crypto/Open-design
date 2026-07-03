@@ -2302,7 +2302,11 @@ async function testAgentConnectionInternal(
       const zcode = createZcodeProtocolClient(child);
       const zcodeTurnCleanups: Array<() => void> = [];
       try {
-        const providerSelection = resolveZcodeSavedProvider({ modelId: input.model ?? null });
+        const zcodeHomeDir = env.HOME?.trim() || env.USERPROFILE?.trim();
+        const providerSelection = resolveZcodeSavedProvider({
+          modelId: input.model ?? null,
+          ...(zcodeHomeDir ? { homeDir: zcodeHomeDir } : {}),
+        });
         let sample = '';
         const modelAvailability = new Promise<string>((resolve, reject) => {
           let sawTerminalStatus = false;

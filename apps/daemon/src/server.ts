@@ -8291,7 +8291,12 @@ export async function startServer({
           typeof safeModel === 'string' && safeModel.trim() && safeModel !== 'default'
             ? safeModel
             : null;
-        const providerSelection = resolveZcodeSavedProvider({ modelId: zcodeModel });
+        const zcodeHomeDir =
+          spawnedAgentEnv?.HOME?.trim() || spawnedAgentEnv?.USERPROFILE?.trim();
+        const providerSelection = resolveZcodeSavedProvider({
+          modelId: zcodeModel,
+          ...(zcodeHomeDir ? { homeDir: zcodeHomeDir } : {}),
+        });
         const zcodeResumeSessionId = agentResumeCtx.resumeSessionId?.trim() || null;
         zcodeTurn = await startZcodeProtocolTurn({
           client: zcodeProtocolClient,
