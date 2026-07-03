@@ -55,7 +55,7 @@ const FEEDBACK_REASON_ALLOWLIST: ReadonlySet<string> = new Set([
   'other',
 ]);
 
-export interface RegisterChatRoutesDeps extends RouteDeps<'db' | 'design' | 'http' | 'chat' | 'agents' | 'critique' | 'validation' | 'lifecycle' | 'paths' | 'telemetry'> {}
+export interface RegisterChatRoutesDeps extends RouteDeps<'db' | 'design' | 'http' | 'chat' | 'agents' | 'critique' | 'validation' | 'lifecycle' | 'paths' | 'telemetry' | 'appConfig'> {}
 
 export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
   const { db, design } = ctx;
@@ -85,6 +85,15 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
       return true;
     }
     return false;
+  };
+  const resolveZcodeConnectionTestAppPath = async (
+    body: Record<string, unknown>,
+  ): Promise<string | null | undefined> => {
+    if (body.agentId !== 'zcode') return undefined;
+    if (typeof body.zcodeAppPath === 'string') return body.zcodeAppPath;
+    if (body.zcodeAppPath === null) return null;
+    const config = await ctx.appConfig.readAppConfig(ctx.paths.RUNTIME_DATA_DIR);
+    return config.zcodeAppPath ?? null;
   };
 
   // Run lifecycle routes live in `routes/runs.ts`; this file owns feedback,
@@ -341,10 +350,12 @@ export function registerChatRoutes(app: Express, ctx: RegisterChatRoutesDeps) {
             Array.isArray(def.reasoningOptions)
               ? (def.reasoningOptions.find((r: any) => r.id === body.reasoning)?.id ?? undefined)
               : undefined;
+          const zcodeAppPath = await resolveZcodeConnectionTestAppPath(body);
           const result = await testAgentConnection({
             agentId: body.agentId,
             model: safeModel ?? undefined,
             reasoning: safeReasoning,
+            ...(zcodeAppPath !== undefined ? { zcodeAppPath } : {}),
             agentCliEnv:
               body.agentCliEnv && typeof body.agentCliEnv === 'object'
                 ? body.agentCliEnv

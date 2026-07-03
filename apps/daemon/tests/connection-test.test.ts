@@ -163,6 +163,40 @@ async function withFakeZcode<T>(script: string, run: () => Promise<T>): Promise<
   return withFakeAgent('zcode', script, run);
 }
 
+async function withFakeZcodeAppBundle<T>(
+  script: string,
+  run: (appPath: string, binaryPath: string) => Promise<T>,
+): Promise<T> {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'od-conn-test-zcode-app-'));
+  const appPath = path.join(root, 'Pinned', 'ZCode.app');
+  const binaryPath = path.join(
+    appPath,
+    'Contents',
+    'Resources',
+    'glm',
+    'zcode.cjs',
+  );
+  const oldPath = process.env.PATH;
+  const oldAgentHome = process.env.OD_AGENT_HOME;
+  const oldZcodeBin = process.env.ZCODE_BIN;
+  try {
+    await fsp.mkdir(path.dirname(binaryPath), { recursive: true });
+    await fsp.writeFile(binaryPath, `#!/usr/bin/env node\n${script}`);
+    await fsp.chmod(binaryPath, 0o755);
+    process.env.PATH = path.dirname(process.execPath);
+    process.env.OD_AGENT_HOME = path.join(root, 'home-without-zcode');
+    delete process.env.ZCODE_BIN;
+    return await run(appPath, binaryPath);
+  } finally {
+    process.env.PATH = oldPath;
+    if (oldAgentHome === undefined) delete process.env.OD_AGENT_HOME;
+    else process.env.OD_AGENT_HOME = oldAgentHome;
+    if (oldZcodeBin === undefined) delete process.env.ZCODE_BIN;
+    else process.env.ZCODE_BIN = oldZcodeBin;
+    await fsp.rm(root, { recursive: true, force: true });
+  }
+}
+
 async function withFakeZcodeSavedConfig<T>(
   run: (tracePath: string) => Promise<T>,
   options: { sandboxHome?: boolean } = {},
@@ -2453,6 +2487,135 @@ setInterval(() => {}, 1000);
       },
       ),
       { sandboxHome: true },
+    );
+  });
+
+  it('uses a custom ZCode app bundle path for Settings connection tests', async () => {
+    await withFakeZcodeSavedConfig(async () =>
+      withFakeZcodeAppBundle(
+        `
+if (process.argv[2] === '--version') {
+  console.log('zcode 0.14.9');
+  process.exit(0);
+}
+if (process.argv[2] !== 'app-server') {
+  console.error('unexpected args: ' + process.argv.slice(2).join(' '));
+  process.exit(1);
+}
+
+function send(frame) {
+  process.stdout.write(JSON.stringify(frame) + '\\n');
+}
+function respond(id, result) {
+  send({ id, result });
+}
+
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  input += chunk;
+  const lines = input.split('\\n');
+  input = lines.pop() || '';
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const request = JSON.parse(trimmed);
+    if (!request.method) continue;
+    switch (request.method) {
+      case 'workspace/upsertModelProvider':
+      case 'workspace/setDefaultModel':
+        respond(request.id, { ok: true });
+        break;
+      case 'session/create':
+        respond(request.id, { session: { sessionId: 'sess-custom-app-path' } });
+        break;
+      case 'session/subscribe':
+        respond(request.id, {
+          eventSeq: 0,
+          events: [],
+          sessionId: request.params.sessionId,
+        });
+        break;
+      case 'session/send':
+        respond(request.id, {
+          accepted: true,
+          sessionId: request.params.sessionId,
+          stateRevision: 1,
+        });
+        setTimeout(() => {
+          send({
+            method: 'session/event',
+            params: {
+              seq: 1,
+              sessionId: request.params.sessionId,
+              payload: { kind: 'text_delta', delta: 'ok from custom app' },
+            },
+          });
+        }, 10);
+        break;
+      default:
+        send({ id: request.id, error: { message: 'unexpected method ' + request.method } });
+    }
+  }
+});
+process.on('SIGTERM', () => process.exit(0));
+setInterval(() => {}, 1000);
+`,
+        async (appPath, binaryPath) => {
+          const expectCustomBundleSuccess = async (body: Record<string, unknown>) => {
+            const res = await realFetch(`${baseUrl}/api/test/connection`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                mode: 'agent',
+                agentId: 'zcode',
+                ...body,
+              }),
+            });
+            expect(res.status).toBe(200);
+            const result = await res.json();
+            expect(result).toMatchObject({
+              ok: true,
+              kind: 'success',
+              agentName: 'ZCode',
+              sample: 'ok from custom app',
+              diagnostics: {
+                binaryPath,
+              },
+            });
+          };
+
+          await expectCustomBundleSuccess({ zcodeAppPath: appPath });
+
+          const configResponse = await realFetch(`${baseUrl}/api/app-config`);
+          expect(configResponse.status).toBe(200);
+          const previousConfig = (await configResponse.json()) as {
+            config?: { zcodeAppPath?: unknown };
+          };
+          const hadPreviousZcodeAppPath = Object.prototype.hasOwnProperty.call(
+            previousConfig.config ?? {},
+            'zcodeAppPath',
+          );
+          const previousZcodeAppPath = previousConfig.config?.zcodeAppPath;
+          try {
+            const writeResponse = await realFetch(`${baseUrl}/api/app-config`, {
+              method: 'PUT',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ zcodeAppPath: appPath }),
+            });
+            expect(writeResponse.status).toBe(200);
+            await expectCustomBundleSuccess({});
+          } finally {
+            await realFetch(`${baseUrl}/api/app-config`, {
+              method: 'PUT',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                zcodeAppPath: hadPreviousZcodeAppPath ? previousZcodeAppPath : null,
+              }),
+            });
+          }
+        },
+      ),
     );
   });
 

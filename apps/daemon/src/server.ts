@@ -9502,6 +9502,7 @@ export async function startServer({
     paths: pathDeps,
     chat: { startChatRun },
     agents: agentDeps,
+    appConfig: appConfigDeps,
     critique: critiqueDeps,
     validation: validationDeps,
     lifecycle: { isDaemonShuttingDown: () => daemonShuttingDown },
