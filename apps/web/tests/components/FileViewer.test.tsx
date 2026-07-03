@@ -5084,8 +5084,8 @@ describe('FileViewer SVG artifacts', () => {
     await openUnifiedShareTab();
 
     const copyShareLink = await screen.findByRole('menuitem', { name: /Copy share link/i });
-    expect(screen.queryByRole('menuitem', { name: /Copy Vercel link/i })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: /Copy Cloudflare link/i })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /Copy Vercel link/i })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: /Copy Cloudflare link/i })).toBeTruthy();
     fireEvent.click(copyShareLink);
 
     expect(writeText).toHaveBeenCalledWith('https://cloudflare.pages.dev');
@@ -6792,6 +6792,16 @@ describe('FileViewer SVG artifacts', () => {
         return new Response(JSON.stringify({ deployments: [] }), { status: 200 });
       }
       if (url === '/api/deploy/config?providerId=vercel-self') {
+        return new Response(JSON.stringify({
+          providerId: 'vercel-self',
+          configured: true,
+          tokenMask: 'saved-token',
+          teamId: '',
+          teamSlug: '',
+          target: 'preview',
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config' && method === 'PUT') {
         return new Response(JSON.stringify({
           providerId: 'vercel-self',
           configured: true,
