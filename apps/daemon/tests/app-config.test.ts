@@ -354,6 +354,9 @@ describe('app-config', () => {
           zcode: {
             ZCODE_BIN: 'should-not-persist-from-settings',
           },
+          gemini: {
+            GEMINI_API_KEY: 'should-not-persist',
+          },
           __proto__: {
             CLAUDE_CONFIG_DIR: 'bad',
           },

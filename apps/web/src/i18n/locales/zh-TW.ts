@@ -324,18 +324,6 @@ export const zhTW: Dict = {
   "settings.agentInstall.install": "安裝",
   "settings.agentInstall.docs": "文件",
   "settings.agentInstall.configurePath": "設定路徑",
-  "settings.zcodeAppPathTitle": "ZCode app",
-  "settings.zcodeAppPathHint":
-    "如果 ZCode.app 沒有安裝在 /Applications 或 ~/Applications，請選擇這個 app。Open Design 會在 app 內部找到隨附的 CLI。",
-  "settings.zcodeAppPathAuto": "自動尋找 ZCode.app",
-  "settings.zcodeAppPathChoose": "選擇 ZCode.app",
-  "settings.zcodeAppPathSelected": "正在使用 {path} 中的 ZCode.app。",
-  "settings.zcodeAppPathSelectedPending":
-    "已儲存 {path} 中的 ZCode.app。如果 ZCode 還在安裝或登入中，請稍後重新掃描。",
-  "settings.zcodeAppPathNoSelection": "沒有選擇 ZCode.app。",
-  "settings.zcodeAppPathUnsupported": "選擇 ZCode.app 僅支援 macOS。",
-  "settings.zcodeAppPathInvalid": "請選擇 ZCode.app。目前選擇的是 {path}。",
-  "settings.zcodeAppPathPickerError": "無法開啟 app 選擇器，請在設定中重試。",
   "settings.agentInstall.pathHint":
     "如果你透過 npm 或 Homebrew 安裝了 CLI，但仍顯示為未安裝，請確認該工具的 bin 目錄已加入 Open Design daemon 繼承的 PATH（在 macOS 上，Terminal 與 GUI 應用的 PATH 可能不同）。請參閱 QUICKSTART.md（「Local agent CLI and PATH」章節）。",
   "settings.agentInstall.stepOpenLinks":
@@ -480,6 +468,18 @@ export const zhTW: Dict = {
   "settings.cliEnvCodexBaseUrl": "Codex/OpenAI proxy base URL",
   "settings.cliEnvCodexApiKey": "Codex/OpenAI CLI API key",
   "settings.cliEnvZcodeBin": "ZCode 可執行檔路徑",
+  "settings.zcodeAppPathTitle": "ZCode app",
+  "settings.zcodeAppPathHint":
+    "如果 ZCode.app 沒有安裝在 /Applications 或 ~/Applications，請選擇這個 app。Open Design 會在 app 內部找到隨附的 CLI。",
+  "settings.zcodeAppPathAuto": "自動尋找 ZCode.app",
+  "settings.zcodeAppPathChoose": "選擇 ZCode.app",
+  "settings.zcodeAppPathSelected": "正在使用 {path} 中的 ZCode.app。",
+  "settings.zcodeAppPathSelectedPending":
+    "已儲存 {path} 中的 ZCode.app。如果 ZCode 還在安裝或登入中，請稍後重新掃描。",
+  "settings.zcodeAppPathNoSelection": "沒有選擇 ZCode.app。",
+  "settings.zcodeAppPathUnsupported": "選擇 ZCode.app 僅支援 macOS。",
+  "settings.zcodeAppPathInvalid": "請選擇 ZCode.app。目前選擇的是 {path}。",
+  "settings.zcodeAppPathPickerError": "無法開啟 app 選擇器，請在設定中重試。",
   "settings.modelCustom": "自訂（在下方填寫）…",
   "settings.modelCustomLabel": "自訂模型 id",
   "settings.modelCustomPlaceholder": "例如 anthropic/claude-sonnet-4-6",

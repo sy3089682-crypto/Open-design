@@ -2543,6 +2543,16 @@ process.stdin.on('data', (chunk) => {
             method: 'interaction/requestProviderRuntimeHeaders',
             params: { reason: 'model_request', sessionId: request.params.sessionId },
           });
+          send({
+            method: 'state.updated',
+            params: {
+              reason: 'prompt_completed',
+              sessionId: request.params.sessionId,
+              revision: 3,
+              scope: 'session',
+              patch: {},
+            },
+          });
           setTimeout(() => {
             send({
               method: 'session/event',
@@ -2557,13 +2567,15 @@ process.stdin.on('data', (chunk) => {
               },
             });
             send({
-              method: 'state.updated',
+              method: 'session/event',
               params: {
-                reason: 'prompt_completed',
+                seq: 5,
                 sessionId: request.params.sessionId,
-                revision: 3,
-                scope: 'session',
-                patch: {},
+                payload: {
+                  source: 'generated',
+                  title: 'ZCode smoke title',
+                  messageID: 'message-title-1',
+                },
               },
             });
           }, 25);
@@ -2605,6 +2617,7 @@ setInterval(() => {}, 1000);
           expect(eventsBody).toContain('"type":"tool_result"');
           expect(eventsBody).toContain('zcode-http-smoke');
           expect(eventsBody).toContain('"type":"usage"');
+          expect(eventsBody).toContain('"type":"conversation_title","title":"ZCode smoke title"');
           expect(eventsBody).toContain('"label":"completed"');
           expect(eventsBody).toContain('event: end');
           expect(statusBody.status).toBe('succeeded');

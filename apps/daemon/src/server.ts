@@ -160,7 +160,7 @@ import {
 } from './integrations/vela.js';
 import {
   amrAccountFailureDetails,
-  classifyAmrAccountFailure,
+  classifyAmrAccountFailureSignal,
 } from './integrations/vela-errors.js';
 import { amrModelLoadingCache } from './runtimes/amr-model-cache.js';
 import {
@@ -201,6 +201,7 @@ import {
   buildMacZcodeAppDialogCommand,
   buildWindowsFolderDialogCommand,
   parseFolderDialogStdout,
+  parseLinuxFolderDialogResult,
   parseZcodeAppDialogStdout,
   supportsNativeZcodeAppDialog,
 } from './native-folder-dialog.js';
@@ -2915,7 +2916,7 @@ function requestRunOverride(runId, tokenRunId) {
 }
 
 function openNativeFolderDialog() {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const platform = process.platform;
     if (platform === 'darwin') {
       // `choose folder` is handled specially by the system: it presents a fully
@@ -2939,10 +2940,12 @@ function openNativeFolderDialog() {
         'zenity',
         ['--file-selection', '--directory', '--title=Select a code folder to link'],
         { timeout: 120_000 },
-        (err, stdout) => {
-          if (err) return resolve(null);
-          const p = stdout.trim();
-          resolve(p || null);
+        (err, stdout, stderr) => {
+          try {
+            resolve(parseLinuxFolderDialogResult(err, stdout, stderr));
+          } catch (folderDialogError) {
+            reject(folderDialogError);
+          }
         },
       );
     } else if (platform === 'win32') {
@@ -7092,6 +7095,9 @@ export async function startServer({
       }
     };
     let forcedChildShutdownTimers = [];
+    let zcodeTerminalDrainTimer: ReturnType<typeof setTimeout> | null = null;
+    let zcodeTerminalStatus: 'completed' | 'failed' | null = null;
+    let zcodeTerminalUsageSeen = false;
     const clearForcedChildShutdown = () => {
       for (const timer of forcedChildShutdownTimers) clearTimeout(timer);
       forcedChildShutdownTimers = [];
@@ -7107,6 +7113,21 @@ export async function startServer({
           if (child) design.runs.signalChild(run, 'SIGKILL');
         }, inactivityKillGraceMs * 2),
       ];
+    };
+    const clearZcodeTerminalDrainTimer = () => {
+      if (!zcodeTerminalDrainTimer) return;
+      clearTimeout(zcodeTerminalDrainTimer);
+      zcodeTerminalDrainTimer = null;
+    };
+    const finishZcodeTurnAfterDrain = (delayMs: number) => {
+      clearZcodeTerminalDrainTimer();
+      zcodeTerminalDrainTimer = setTimeout(() => {
+        zcodeTerminalDrainTimer = null;
+        zcodeTurn?.unsubscribe?.();
+        zcodeProtocolClient?.dispose?.();
+        if (child && !child.killed) design.runs.signalChild(run, 'SIGTERM');
+        scheduleForcedChildShutdown();
+      }, delayMs);
     };
     const failForInactivity = () => {
       if (run.cancelRequested || design.runs.isTerminal(run.status)) return;
@@ -7149,7 +7170,7 @@ export async function startServer({
           stallPayload = createSseErrorPayload(
             logFailure.code,
             logFailure.message,
-            { retryable: true },
+            { retryable: logFailure.retryable },
           );
         }
       }
@@ -8223,15 +8244,14 @@ export async function startServer({
           noteAgentActivity();
           if (event === 'error') flushVisibleAgentStderr();
           if (def.id === 'amr' && event === 'error') {
-            const failure = classifyAmrAccountFailure(
-              [
-                typeof data?.message === 'string' ? data.message : '',
-                typeof data?.error?.message === 'string' ? data.error.message : '',
-                typeof data?.error?.code === 'string' ? data.error.code : '',
-                agentStdoutTail,
-                agentStderrTail,
-              ].join('\n'),
-            );
+            const failure = classifyAmrAccountFailureSignal({
+              details: data?.error?.details,
+              message: data?.message,
+              errorMessage: data?.error?.message,
+              errorCode: data?.error?.code,
+              stdoutTail: agentStdoutTail,
+              stderrTail: agentStderrTail,
+            });
             if (failure) {
               sendAmrAccountFailure(failure);
               return;
@@ -8304,15 +8324,20 @@ export async function startServer({
           mode: 'yolo',
           onEvent: (ev) => {
             sendAgentEvent(ev);
+            if (ev?.type === 'usage' && zcodeTerminalStatus === 'completed') {
+              zcodeTerminalUsageSeen = true;
+              finishZcodeTurnAfterDrain(150);
+              return;
+            }
             if (ev?.type !== 'status') return;
             if (ev.label === 'completed') {
               run.turnCompletedCleanly = true;
             }
             if (ev.label === 'completed' || ev.label === 'failed') {
-              zcodeTurn?.unsubscribe?.();
-              zcodeProtocolClient?.dispose?.();
-              if (child && !child.killed) design.runs.signalChild(run, 'SIGTERM');
-              scheduleForcedChildShutdown();
+              zcodeTerminalStatus = ev.label;
+              finishZcodeTurnAfterDrain(
+                ev.label === 'completed' && !zcodeTerminalUsageSeen ? 1000 : 150,
+              );
             }
           },
           prompt: composed,
@@ -8330,6 +8355,7 @@ export async function startServer({
           clearInactivityWatchdog();
           send('error', createZcodeSetupErrorPayload(agentStreamError));
         }
+        clearZcodeTerminalDrainTimer();
         zcodeProtocolClient?.dispose?.();
         if (child && !child.killed) design.runs.signalChild(run, 'SIGTERM');
         scheduleForcedChildShutdown();
@@ -8487,9 +8513,10 @@ export async function startServer({
         !run.cancelRequested
       ) {
         if (def.id === 'amr') {
-          const amrFailure = classifyAmrAccountFailure(
-            `${agentStderrTail}\n${agentStdoutTail}`,
-          );
+          const amrFailure = classifyAmrAccountFailureSignal({
+            stdoutTail: agentStdoutTail,
+            stderrTail: agentStderrTail,
+          });
           if (amrFailure) {
             sendAmrAccountFailure(amrFailure);
             return finishWithRetryDecision('failed', code ?? 1, signal ?? null);
@@ -8713,7 +8740,7 @@ export async function startServer({
             send('error', createSseErrorPayload(
               openCodeFailure.code,
               openCodeFailure.message,
-              { retryable: true },
+              { retryable: openCodeFailure.retryable },
             ));
           } else {
             const rewritten = rewriteKnownAgentStreamError(
@@ -8850,6 +8877,7 @@ export async function startServer({
         if (agentLogFilePath) {
           fs.promises.unlink(agentLogFilePath).catch(() => {});
         }
+        clearZcodeTerminalDrainTimer();
         zcodeTurn?.unsubscribe?.();
         zcodeProtocolClient?.dispose?.();
         cleanupPromptFile();

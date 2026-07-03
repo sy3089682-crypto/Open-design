@@ -2455,6 +2455,16 @@ process.stdin.on('data', (chunk) => {
               payload: { kind: 'text_delta', delta: 'ok' },
             },
           });
+          send({
+            method: 'state.updated',
+            params: {
+              reason: 'prompt_completed',
+              sessionId: request.params.sessionId,
+              revision: 3,
+              scope: 'session',
+              patch: {},
+            },
+          });
         }, 10);
         break;
       default:
@@ -2487,6 +2497,101 @@ setInterval(() => {}, 1000);
       },
       ),
       { sandboxHome: true },
+    );
+  });
+
+  it('keeps ZCode connection tests pending after text until a terminal success arrives', async () => {
+    await withFakeZcodeSavedConfig(async () =>
+      withFakeZcode(
+        `
+if (process.argv[2] === '--version') {
+  console.log('zcode 0.14.9');
+  process.exit(0);
+}
+if (process.argv[2] !== 'app-server') process.exit(1);
+
+function send(frame) {
+  process.stdout.write(JSON.stringify(frame) + '\\n');
+}
+function respond(id, result) {
+  send({ id, result });
+}
+
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  input += chunk;
+  const lines = input.split('\\n');
+  input = lines.pop() || '';
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const request = JSON.parse(trimmed);
+    switch (request.method) {
+      case 'workspace/upsertModelProvider':
+      case 'workspace/setDefaultModel':
+        respond(request.id, { ok: true });
+        break;
+      case 'session/create':
+        respond(request.id, { session: { sessionId: 'sess-text-then-fail' } });
+        break;
+      case 'session/subscribe':
+        respond(request.id, { eventSeq: 0, events: [], sessionId: request.params.sessionId });
+        break;
+      case 'session/send':
+        respond(request.id, { accepted: true, sessionId: request.params.sessionId, stateRevision: 1 });
+        setTimeout(() => {
+          send({
+            method: 'session/event',
+            params: {
+              seq: 1,
+              sessionId: request.params.sessionId,
+              payload: { kind: 'text_delta', delta: 'partial ok' },
+            },
+          });
+          send({
+            method: 'session/event',
+            params: {
+              seq: 2,
+              sessionId: request.params.sessionId,
+              payload: {
+                error: {
+                  message: 'model failed after partial text',
+                  detail: 'zcode model availability failed after first delta',
+                },
+              },
+            },
+          });
+          send({
+            method: 'state.updated',
+            params: {
+              reason: 'prompt_failed',
+              sessionId: request.params.sessionId,
+              revision: 3,
+              scope: 'session',
+              patch: {},
+            },
+          });
+        }, 10);
+        break;
+      default:
+        send({ id: request.id, error: { message: 'unexpected method ' + request.method } });
+    }
+  }
+});
+process.on('SIGTERM', () => process.exit(0));
+setInterval(() => {}, 1000);
+`,
+      async () => {
+        const result = await testAgentConnection({ agentId: 'zcode' });
+        expect(result).toMatchObject({
+          ok: false,
+          kind: 'agent_spawn_failed',
+          agentName: 'ZCode',
+        });
+        expect(result.detail).toContain('model failed after partial text');
+      },
+      ),
     );
   });
 
@@ -2549,6 +2654,16 @@ process.stdin.on('data', (chunk) => {
               seq: 1,
               sessionId: request.params.sessionId,
               payload: { kind: 'text_delta', delta: 'ok from custom app' },
+            },
+          });
+          send({
+            method: 'state.updated',
+            params: {
+              reason: 'prompt_completed',
+              sessionId: request.params.sessionId,
+              revision: 3,
+              scope: 'session',
+              patch: {},
             },
           });
         }, 10);

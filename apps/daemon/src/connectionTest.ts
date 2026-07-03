@@ -2331,8 +2331,6 @@ async function testAgentConnectionInternal(
             onEvent: (event) => {
               if (event.type === 'text_delta' && typeof event.delta === 'string') {
                 sample += event.delta;
-                const text = sample.trim();
-                if (text) resolveOnce(text);
                 return;
               }
               if (event.type === 'error') {
