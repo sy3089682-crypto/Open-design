@@ -2086,23 +2086,27 @@ export function SettingsDialog({
       setZcodeAppNotice(t('settings.zcodeAppPathInvalid', { path: selected }));
       return;
     }
-    const next: AppConfig = {
-      ...cfg,
-      mode: 'daemon',
-      agentId: 'zcode',
-      zcodeAppPath: selected,
-    };
-    setCfg(next);
     setAgentRescanRunning(true);
     setAgentRescanNotice(null);
     try {
-      const refreshed = await onRefreshAgents(agentRefreshOptionsForConfig(next));
+      const refreshed = await onRefreshAgents({
+        ...agentRefreshOptionsForConfig(cfg),
+        zcodeAppPath: selected,
+      });
       const nextAgents = Array.isArray(refreshed) ? refreshed : agents;
       const zcode = nextAgents.find((agent) => agent.id === 'zcode');
       setAgentRescanNotice({
         kind: 'success',
         count: nextAgents.filter((agent) => agent.available).length,
       });
+      if (zcode?.available) {
+        setCfg({
+          ...cfg,
+          mode: 'daemon',
+          agentId: 'zcode',
+          zcodeAppPath: selected,
+        });
+      }
       setZcodeAppNotice(
         zcode?.available
           ? t('settings.zcodeAppPathSelected', { path: selected })
@@ -2110,7 +2114,7 @@ export function SettingsDialog({
       );
     } catch {
       setAgentRescanNotice({ kind: 'error' });
-      setZcodeAppNotice(t('settings.zcodeAppPathPickerError'));
+      setZcodeAppNotice(t('settings.zcodeAppPathVerifyError'));
     } finally {
       setAgentRescanRunning(false);
     }

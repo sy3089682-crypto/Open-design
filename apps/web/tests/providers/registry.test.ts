@@ -68,6 +68,21 @@ describe('fetchAgentsStream', () => {
     expect(onAgent).toHaveBeenCalledWith(agent);
   });
 
+  it('passes a staged ZCode app path to the agents stream request', async () => {
+    const fetchMock = vi.fn(async () => agentStreamResponse('event: done\ndata: {}\n\n'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(fetchAgentsStream({
+      onAgent: vi.fn(),
+      zcodeAppPath: '/Custom Apps/ZCode.app',
+    })).resolves.toEqual([]);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/agents?stream=1&zcodeAppPath=%2FCustom+Apps%2FZCode.app',
+      expect.any(Object),
+    );
+  });
+
   it('throws when the stream emits an error event', async () => {
     vi.stubGlobal(
       'fetch',

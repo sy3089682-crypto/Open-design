@@ -119,7 +119,14 @@ export function registerStaticResourceRoutes(app: Express, ctx: RegisterStaticRe
       return;
     }
     const agentCliEnv = config.agentCliEnv ?? {};
-    const agentResolutionOptions = { zcodeAppPath: config.zcodeAppPath ?? null };
+    const queryZcodeAppPath = Array.isArray(req.query.zcodeAppPath)
+      ? req.query.zcodeAppPath[0]
+      : req.query.zcodeAppPath;
+    const agentResolutionOptions = {
+      zcodeAppPath: typeof queryZcodeAppPath === 'string'
+        ? queryZcodeAppPath.trim() || null
+        : config.zcodeAppPath ?? null,
+    };
 
     if (!wantsStream) {
       try {

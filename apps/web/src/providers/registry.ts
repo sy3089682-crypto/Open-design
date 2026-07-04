@@ -124,9 +124,14 @@ export async function fetchAgents(options?: { throwOnError?: boolean }): Promise
 export async function fetchAgentsStream(args: {
   onAgent: (agent: AgentInfo) => void;
   signal?: AbortSignal;
+  zcodeAppPath?: string | null;
 }): Promise<AgentInfo[]> {
   const { onAgent, signal } = args;
-  const resp = await fetch('/api/agents?stream=1', {
+  const search = new URLSearchParams({ stream: '1' });
+  if (Object.prototype.hasOwnProperty.call(args, 'zcodeAppPath')) {
+    search.set('zcodeAppPath', args.zcodeAppPath ?? '');
+  }
+  const resp = await fetch(`/api/agents?${search.toString()}`, {
     cache: 'no-store',
     headers: { Accept: 'text/event-stream' },
     ...(signal ? { signal } : {}),

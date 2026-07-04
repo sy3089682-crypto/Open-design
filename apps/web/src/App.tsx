@@ -1294,19 +1294,19 @@ function AppInner() {
       agentCliEnv?: AppConfig['agentCliEnv'];
       zcodeAppPath?: AppConfig['zcodeAppPath'];
     }) => {
+      const hasAgentCliEnvOption =
+        options && Object.prototype.hasOwnProperty.call(options, 'agentCliEnv');
+      const hasZcodeAppPathOption =
+        options && Object.prototype.hasOwnProperty.call(options, 'zcodeAppPath');
       if (
-        options &&
-        (Object.prototype.hasOwnProperty.call(options, 'agentCliEnv') ||
-          Object.prototype.hasOwnProperty.call(options, 'zcodeAppPath'))
+        hasAgentCliEnvOption
       ) {
         const nextConfig = clearStaleAmrModelChoiceOnProfileChange(config, {
           ...config,
-          agentCliEnv: Object.prototype.hasOwnProperty.call(options, 'agentCliEnv')
+          agentCliEnv: hasAgentCliEnvOption
             ? options.agentCliEnv ?? {}
             : config.agentCliEnv ?? {},
-          zcodeAppPath: Object.prototype.hasOwnProperty.call(options, 'zcodeAppPath')
-            ? options.zcodeAppPath ?? null
-            : config.zcodeAppPath ?? null,
+          zcodeAppPath: config.zcodeAppPath ?? null,
         });
         amrModelsRef.current = null;
         saveConfig(nextConfig);
@@ -1326,6 +1326,7 @@ function AppInner() {
               ),
             );
           },
+          ...(hasZcodeAppPathOption ? { zcodeAppPath: options.zcodeAppPath ?? null } : {}),
         });
         const ordered = orderAgentsByRegistry(next);
         if (isCurrentAgentStreamRequest(agentRequestId)) {

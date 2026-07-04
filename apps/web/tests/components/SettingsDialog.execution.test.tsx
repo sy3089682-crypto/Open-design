@@ -2613,6 +2613,80 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
     );
   });
 
+  it('keeps the previous Local CLI selection when the chosen ZCode.app rescan fails', async () => {
+    const unavailableZcode: AgentInfo = {
+      id: 'zcode',
+      name: 'ZCode',
+      bin: 'zcode',
+      available: false,
+      version: null,
+      models: [],
+    };
+    openZcodeAppDialogMock.mockResolvedValue({
+      status: 'selected',
+      path: '/Custom Apps/ZCode.app',
+    });
+    const onRefreshAgents = vi.fn<OnRefreshAgents>().mockRejectedValue(new Error('rescan failed'));
+    const { onPersist } = renderSettingsDialog(
+      { mode: 'daemon', agentId: 'codex' },
+      {
+        agents: [availableAgents[0]!, unavailableZcode],
+        appVersionInfo: darwinAppVersionInfo,
+        onRefreshAgents,
+      },
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Local CLI.*1 installed/i }));
+    fireEvent.click(screen.getByText('Available to install (1)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose ZCode.app' }));
+
+    await waitFor(() => {
+      expect(onRefreshAgents).toHaveBeenCalledWith({
+        throwOnError: true,
+        agentCliEnv: {},
+        zcodeAppPath: '/Custom Apps/ZCode.app',
+      });
+    });
+    await screen.findByText('Could not verify the selected ZCode.app. Try again from Settings.');
+    expect(onPersist).not.toHaveBeenCalled();
+  });
+
+  it('keeps the previous Local CLI selection when the chosen ZCode.app is still unavailable', async () => {
+    const unavailableZcode: AgentInfo = {
+      id: 'zcode',
+      name: 'ZCode',
+      bin: 'zcode',
+      available: false,
+      version: null,
+      models: [],
+    };
+    openZcodeAppDialogMock.mockResolvedValue({
+      status: 'selected',
+      path: '/Custom Apps/ZCode.app',
+    });
+    const onRefreshAgents = vi.fn<OnRefreshAgents>().mockResolvedValue([
+      availableAgents[0]!,
+      unavailableZcode,
+    ]);
+    const { onPersist } = renderSettingsDialog(
+      { mode: 'daemon', agentId: 'codex' },
+      {
+        agents: [availableAgents[0]!, unavailableZcode],
+        appVersionInfo: darwinAppVersionInfo,
+        onRefreshAgents,
+      },
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Local CLI.*1 installed/i }));
+    fireEvent.click(screen.getByText('Available to install (1)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose ZCode.app' }));
+
+    await screen.findByText(
+      'Selected ZCode.app at /Custom Apps/ZCode.app, but ZCode is not ready yet. Rescan after ZCode finishes installing or signing in.',
+    );
+    expect(onPersist).not.toHaveBeenCalled();
+  });
+
   it('rejects a non-ZCode app bundle before saving or rescanning', async () => {
     const unavailableZcode: AgentInfo = {
       id: 'zcode',

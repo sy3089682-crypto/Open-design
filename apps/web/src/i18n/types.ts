@@ -475,6 +475,7 @@ export interface Dict {
   'settings.zcodeAppPathUnsupported': string;
   'settings.zcodeAppPathInvalid': string;
   'settings.zcodeAppPathPickerError': string;
+  'settings.zcodeAppPathVerifyError': string;
   'settings.modelCustom': string;
   'settings.modelCustomLabel': string;
   'settings.modelCustomPlaceholder': string;

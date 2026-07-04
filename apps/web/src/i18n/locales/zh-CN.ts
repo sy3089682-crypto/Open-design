@@ -473,11 +473,12 @@ export const zhCN: Dict = {
   "settings.zcodeAppPathChoose": "选择 ZCode.app",
   "settings.zcodeAppPathSelected": "正在使用 {path} 中的 ZCode.app。",
   "settings.zcodeAppPathSelectedPending":
-    "已保存 {path} 中的 ZCode.app。如果 ZCode 还在安装或登录中，请稍后重新扫描。",
+    "已选择 {path} 中的 ZCode.app，但 ZCode 尚未就绪。请在 ZCode 完成安装或登录后重新扫描。",
   "settings.zcodeAppPathNoSelection": "没有选择 ZCode.app。",
   "settings.zcodeAppPathUnsupported": "选择 ZCode.app 仅支持 macOS。",
   "settings.zcodeAppPathInvalid": "请选择 ZCode.app。当前选择的是 {path}。",
   "settings.zcodeAppPathPickerError": "无法打开 app 选择器，请在设置中重试。",
+  "settings.zcodeAppPathVerifyError": "无法验证所选 ZCode.app，请在设置中重试。",
   "settings.modelCustom": "自定义（在下方填写）…",
   "settings.modelCustomLabel": "自定义模型 id",
   "settings.modelCustomPlaceholder": "例如 anthropic/claude-sonnet-4-6",
