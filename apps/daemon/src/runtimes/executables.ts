@@ -33,6 +33,7 @@ const AGENT_BIN_ENV_KEYS = new Map<string, string>([
   ['kilo', 'KILO_BIN'],
   ['mimo', 'MIMO_BIN'],
   ['opencode', 'OPENCODE_BIN'],
+  ['byok-opencode', 'OPENCODE_BIN'],
   ['pi', 'PI_BIN'],
   ['qoder', 'QODER_BIN'],
   ['qwen', 'QWEN_BIN'],
@@ -286,6 +287,9 @@ function packagedBuiltInExecutable(
   options: AgentExecutableResolutionOptions = {},
 ): string | null {
   if (def.id === 'zcode') return zcodeBundleExecutable(options);
+  if (def.id === 'byok-opencode') {
+    return resolveAmrOpenCodeExecutable({ ...process.env, ...configuredEnv });
+  }
   if (def.id !== 'amr') return null;
   const resourceRoot = process.env.OD_RESOURCE_ROOT?.trim();
   if (!resourceRoot) return null;

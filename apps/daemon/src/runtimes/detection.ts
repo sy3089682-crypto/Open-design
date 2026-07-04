@@ -32,6 +32,14 @@ type FetchedRuntimeModels = {
   source: RuntimeModelSource;
 };
 
+function configuredEnvForAgent(
+  configuredEnvByAgent: Record<string, Record<string, string>>,
+  agentId: string,
+): Record<string, string> {
+  const configAgentId = agentId === 'byok-opencode' ? 'opencode' : agentId;
+  return configuredEnvByAgent?.[configAgentId] ?? {};
+}
+
 function amrModelScopeFromEnv(env: NodeJS.ProcessEnv): string {
   return resolveAmrProfile(env);
 }
@@ -329,7 +337,7 @@ export async function detectAgents(
 ) {
   const results = await Promise.all(
     AGENT_DEFS.map((def) =>
-      safeProbe(def, configuredEnvByAgent?.[def.id] ?? {}, options),
+      safeProbe(def, configuredEnvForAgent(configuredEnvByAgent, def.id), options),
     ),
   );
   // Refresh the validation cache from whatever we just surfaced to the UI
@@ -338,7 +346,7 @@ export async function detectAgents(
   for (const [index, agent] of results.entries()) {
     const def = AGENT_DEFS[index];
     if (!def) continue;
-    rememberDetectedLiveModels(def, configuredEnvByAgent?.[def.id] ?? {}, agent);
+    rememberDetectedLiveModels(def, configuredEnvForAgent(configuredEnvByAgent, def.id), agent);
   }
   return results;
 }
@@ -354,8 +362,8 @@ export async function* detectAgentsStream(
   options: AgentExecutableResolutionOptions = {},
 ): AsyncGenerator<DetectedAgent> {
   const tagged = AGENT_DEFS.map((def, index) =>
-    safeProbe(def, configuredEnvByAgent?.[def.id] ?? {}, options).then((agent) => {
-      rememberDetectedLiveModels(def, configuredEnvByAgent?.[def.id] ?? {}, agent);
+    safeProbe(def, configuredEnvForAgent(configuredEnvByAgent, def.id), options).then((agent) => {
+      rememberDetectedLiveModels(def, configuredEnvForAgent(configuredEnvByAgent, def.id), agent);
       return { index, agent };
     }),
   );
