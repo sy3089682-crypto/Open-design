@@ -2082,14 +2082,11 @@ export function SettingsDialog({
         kind: 'success',
         count: nextAgents.filter((agent) => agent.available).length,
       });
-      if (zcode?.available) {
-        setCfg({
-          ...cfg,
-          mode: 'daemon',
-          agentId: 'zcode',
-          zcodeAppPath: selected,
-        });
-      }
+      setCfg({
+        ...cfg,
+        ...(zcode?.available ? { mode: 'daemon', agentId: 'zcode' } : {}),
+        zcodeAppPath: selected,
+      });
       setZcodeAppNotice(
         zcode?.available
           ? t('settings.zcodeAppPathSelected', { path: selected })

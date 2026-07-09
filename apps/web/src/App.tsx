@@ -1306,7 +1306,9 @@ function AppInner() {
           agentCliEnv: hasAgentCliEnvOption
             ? options.agentCliEnv ?? {}
             : config.agentCliEnv ?? {},
-          zcodeAppPath: config.zcodeAppPath ?? null,
+          zcodeAppPath: hasZcodeAppPathOption
+            ? options.zcodeAppPath ?? null
+            : config.zcodeAppPath ?? null,
         });
         amrModelsRef.current = null;
         saveConfig(nextConfig);

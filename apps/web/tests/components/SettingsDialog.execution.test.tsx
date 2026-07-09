@@ -2707,7 +2707,7 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
     expect(onPersist).not.toHaveBeenCalled();
   });
 
-  it('keeps the previous Local CLI selection when the chosen ZCode.app is still unavailable', async () => {
+  it('persists a chosen ZCode.app for later rescans when ZCode is still unavailable', async () => {
     const unavailableZcode: AgentInfo = {
       id: 'zcode',
       name: 'ZCode',
@@ -2715,6 +2715,14 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
       available: false,
       version: null,
       models: [],
+      diagnostics: [
+        {
+          reason: 'not-on-path',
+          severity: 'error',
+          message: 'ZCode (`zcode`) was not found on your PATH.',
+          fixActions: [{ kind: 'rescan' }],
+        },
+      ],
     };
     openZcodeAppDialogMock.mockResolvedValue({
       status: 'selected',
@@ -2740,7 +2748,44 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
     await screen.findByText(
       'Selected ZCode.app at /Custom Apps/ZCode.app, but ZCode is not ready yet. Rescan after ZCode finishes installing or signing in.',
     );
-    expect(onPersist).not.toHaveBeenCalled();
+    await waitForPersist(
+      onPersist,
+      expect.objectContaining({
+        mode: 'daemon',
+        agentId: 'codex',
+        zcodeAppPath: '/Custom Apps/ZCode.app',
+      }),
+      {},
+    );
+
+    const persistedConfig = onPersist.mock.calls.at(-1)?.[0] as AppConfig;
+    cleanup();
+
+    const onRefreshAgentsAfterReopen = vi.fn<OnRefreshAgents>().mockResolvedValue([
+      availableAgents[0]!,
+      unavailableZcode,
+    ]);
+    renderSettingsDialog(
+      persistedConfig,
+      {
+        agents: [availableAgents[0]!, unavailableZcode],
+        appVersionInfo: darwinAppVersionInfo,
+        onRefreshAgents: onRefreshAgentsAfterReopen,
+      },
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Local CLI.*1 installed/i }));
+    fireEvent.click(screen.getByText('Available to install (1)'));
+    const zcodeCard = screen.getByRole('group', { name: 'ZCode · not installed' });
+    fireEvent.click(within(zcodeCard).getByRole('button', { name: en['settings.rescan'] }));
+
+    await waitFor(() => {
+      expect(onRefreshAgentsAfterReopen).toHaveBeenCalledWith({
+        throwOnError: true,
+        agentCliEnv: {},
+        zcodeAppPath: '/Custom Apps/ZCode.app',
+      });
+    });
   });
 
   it('rejects a non-ZCode app bundle before saving or rescanning', async () => {
