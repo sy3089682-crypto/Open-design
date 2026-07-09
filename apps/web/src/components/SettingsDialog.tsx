@@ -2039,6 +2039,17 @@ export function SettingsDialog({
         kind: 'success',
         count: nextAgents.filter((a) => a.available).length,
       });
+      const focusedCliEnvAgent = pendingCliEnvFocusAgentId
+        ? nextAgents.find((agent) => agent.id === pendingCliEnvFocusAgentId)
+        : null;
+      if (focusedCliEnvAgent?.available) {
+        setCfg((current) => ({
+          ...current,
+          mode: 'daemon',
+          agentId: focusedCliEnvAgent.id,
+        }));
+        setPendingCliEnvFocusAgentId(null);
+      }
     } catch {
       setAgentRescanNotice({ kind: 'error' });
     } finally {
@@ -2145,13 +2156,12 @@ export function SettingsDialog({
   };
   const cliEnvDetailsRef = useRef<HTMLDetailsElement | null>(null);
   useEffect(() => {
-    if (!pendingCliEnvFocusAgentId || pendingCliEnvFocusAgentId !== cfg.agentId) return;
+    if (!pendingCliEnvFocusAgentId) return;
     const details = cliEnvDetailsRef.current;
     if (!details) return;
     details.open = true;
     details.scrollIntoView({ block: 'nearest' });
-    setPendingCliEnvFocusAgentId(null);
-  }, [cfg.agentId, pendingCliEnvFocusAgentId]);
+  }, [pendingCliEnvFocusAgentId]);
   useEffect(() => {
     const handleReturnToSettings = () => {
       if (
@@ -4438,6 +4448,7 @@ export function SettingsDialog({
                                         },
                                       );
                                     }
+                                    setPendingCliEnvFocusAgentId(null);
                                     setCfg((c) => ({ ...c, agentId: a.id }));
                                   }}
                                   aria-pressed={active}
@@ -4878,10 +4889,7 @@ export function SettingsDialog({
                                       <button
                                         type="button"
                                         className="agent-card-link agent-card-link--ghost"
-                                        onClick={() => {
-                                          setCfg((c) => ({ ...c, agentId: a.id }));
-                                          setPendingCliEnvFocusAgentId(a.id);
-                                        }}
+                                        onClick={() => setPendingCliEnvFocusAgentId(a.id)}
                                       >
                                         {t('settings.agentInstall.configurePath')}
                                       </button>
@@ -5013,16 +5021,18 @@ export function SettingsDialog({
                   the Codex fields were just visual filler (and vice
                   versa), and the section hijacked Settings real estate
                   on every open even though nine in ten users never
-                  touch it. Now: filtered to the *currently selected*
-                  agent only, and folded into a collapsed disclosure
+                  touch it. Now: filtered to the currently selected agent
+                  or the unavailable agent whose path fields the user is
+                  configuring, and folded into a collapsed disclosure
                   that opens to "Advanced: proxy & custom paths" — power
                   users who route through LiteLLM or installed the
                   binary out-of-PATH still have one click access; new
                   users no longer wonder "are these fields I forgot to
                   fill in?".
                 */
+                const cliEnvAgentId = pendingCliEnvFocusAgentId ?? cfg.agentId;
                 const cliEnvFields = AGENT_CLI_ENV_FIELDS.filter(
-                  (field) => field.agentId === cfg.agentId,
+                  (field) => field.agentId === cliEnvAgentId,
                 );
                 if (cliEnvFields.length === 0) return null;
                 return (

@@ -2557,6 +2557,44 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
     );
   });
 
+  it('opens unavailable CLI path fields without switching the saved agent', async () => {
+    const unavailableClaude: AgentInfo = {
+      id: 'claude',
+      name: 'Claude Code',
+      bin: 'claude',
+      available: false,
+      version: null,
+      models: [],
+    };
+    const { onPersist } = renderSettingsDialog(
+      { mode: 'daemon', agentId: 'codex' },
+      { agents: [availableAgents[0]!, unavailableClaude] },
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Local CLI.*1 installed/i }));
+    fireEvent.click(screen.getByText('Available to install (1)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Configure path' }));
+
+    expect(screen.getByLabelText('Claude Code config directory')).toBeTruthy();
+    expect(onPersist).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('Claude Code config directory'), {
+      target: { value: ' ~/.claude-alt ' },
+    });
+
+    await waitForPersist(
+      onPersist,
+      expect.objectContaining({
+        mode: 'daemon',
+        agentId: 'codex',
+        agentCliEnv: {
+          claude: { CLAUDE_CONFIG_DIR: '~/.claude-alt' },
+        },
+      }),
+      {},
+    );
+  });
+
   it('lets users choose ZCode.app without exposing the internal executable path', async () => {
     const unavailableZcode: AgentInfo = {
       id: 'zcode',
