@@ -165,12 +165,10 @@ export function resolveZcodeSavedProvider(
   const savedModelIds = modelIdsFromProvider(savedProvider);
   const wireNameById = cachedModelNameById(options, providerId);
   const requestedModelId = stringValue(options.modelId) ?? savedModelIds[0];
-  const modelId = requestedModelId
-    ? zcodeWireModelId(requestedModelId, wireNameById)
-    : undefined;
-  if (!modelId) {
+  if (!requestedModelId) {
     throw new Error(`ZCode provider "${providerId}" does not define any models`);
   }
+  const modelId = zcodeWireModelId(requestedModelId, wireNameById);
   const providerModelIds = providerModelIdsFor(modelId, requestedModelId, savedModelIds);
 
   const kind = stringValue(savedProvider.kind) ?? 'anthropic';
