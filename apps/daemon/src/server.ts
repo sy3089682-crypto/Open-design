@@ -4686,9 +4686,19 @@ export async function startServer({
           'Do not mention this title task to the user. Continue with the normal answer after the title marker.',
         ].join('\n')
       : '';
-    const clientInstructionParts = includeStableInstructions
-      ? [researchCommandContract, runContextPrompt, browserUsePromptGuard, titleGenerationPrompt, systemPrompt]
-      : [researchCommandContract, runContextPrompt, browserUsePromptGuard, titleGenerationPrompt];
+    // Cacheable-prefix order (#4679): the stable system prompt (design system /
+    // skills / memory) now joins the stable trio at the FRONT via
+    // `clientStableSystemPrompt` instead of trailing behind the volatile blocks.
+    // `clientInstructionParts` is therefore purely volatile and always sent —
+    // only the stable trio is gated by `includeStableInstructions` (the resume
+    // token-skip path).
+    const clientStableSystemPrompt = includeStableInstructions ? systemPrompt : '';
+    const clientInstructionParts = [
+      researchCommandContract,
+      runContextPrompt,
+      browserUsePromptGuard,
+      titleGenerationPrompt,
+    ];
     const clientInstructionPrompt = clientInstructionParts
       .map((part) => (typeof part === 'string' ? part.trim() : ''))
       .filter(Boolean)
@@ -4696,6 +4706,7 @@ export async function startServer({
     const instructionPrompt = composeLiveInstructionPrompt({
       daemonSystemPrompt: includeStableInstructions ? daemonSystemPrompt : '',
       runtimeToolPrompt: includeStableInstructions ? runtimeToolPrompt : '',
+      clientStableSystemPrompt,
       clientSystemPrompt: clientInstructionPrompt,
       finalPromptOverride: codexImagegenOverride,
     });
@@ -4742,28 +4753,56 @@ export async function startServer({
     ].join('');
     run.promptTelemetry = buildPromptStackTelemetry({
       composedPrompt: composed,
+      // Section order mirrors the composed byte order after the cacheable-prefix
+      // reorder (#4679): a volatile `formOverride` preamble, then the contiguous
+      // stable block (daemon prompt, tool contract, the system prompt and its
+      // skill/design-system/plugin sub-sections), then the volatile tail. The
+      // contiguity of the stable block is what `cacheablePrefixContiguous`
+      // asserts.
       sections: [
         { kind: 'formOverride', content: formOverride },
         // Phase 1 explicitly needs redactedContent for these aggregate prompts:
         // they are the quickest way to inspect the system context sent to the
         // model when diagnosing Langfuse traces.
-        { kind: 'daemonSystemPrompt', content: daemonSystemPrompt },
-        { kind: 'runtimeToolPrompt', content: runtimeToolPrompt },
-        { kind: 'researchCommandContract', content: researchCommandContract },
-        { kind: 'runContextPrompt', content: runContextPrompt },
-        { kind: 'browserUsePromptGuard', content: browserUsePromptGuard },
-        { kind: 'clientSystemPrompt', content: clientInstructionPrompt },
-        { kind: 'echoGuard', content: ECHO_GUARD },
-        { kind: 'userRequest', content: userRequestPrompt },
-        { kind: 'skillPrompt', content: promptTelemetryParts?.skillPrompt },
+        //
+        // The stable block is gated by `includeStableInstructions` exactly like
+        // the composed bytes above (the resume/session-reuse token-skip path):
+        // on a resumed turn these sections are NOT resent, so the telemetry must
+        // omit them too — otherwise cacheablePrefix* would hash a stable prefix
+        // that never reached the model. Mirror the same gate here.
+        {
+          kind: 'daemonSystemPrompt',
+          content: includeStableInstructions ? daemonSystemPrompt : '',
+        },
+        {
+          kind: 'runtimeToolPrompt',
+          content: includeStableInstructions ? runtimeToolPrompt : '',
+        },
+        { kind: 'clientSystemPrompt', content: clientStableSystemPrompt },
+        {
+          kind: 'skillPrompt',
+          content: includeStableInstructions
+            ? promptTelemetryParts?.skillPrompt
+            : '',
+        },
         {
           kind: 'designSystemPrompt',
-          content: promptTelemetryParts?.designSystemPrompt,
+          content: includeStableInstructions
+            ? promptTelemetryParts?.designSystemPrompt
+            : '',
         },
         {
           kind: 'pluginStagePrompt',
-          content: promptTelemetryParts?.pluginStagePrompt,
+          content: includeStableInstructions
+            ? promptTelemetryParts?.pluginStagePrompt
+            : '',
         },
+        { kind: 'researchCommandContract', content: researchCommandContract },
+        { kind: 'runContextPrompt', content: runContextPrompt },
+        { kind: 'browserUsePromptGuard', content: browserUsePromptGuard },
+        { kind: 'titleGenerationPrompt', content: titleGenerationPrompt },
+        { kind: 'echoGuard', content: ECHO_GUARD },
+        { kind: 'userRequest', content: userRequestPrompt },
         { kind: 'cwdHint', content: cwdHint, metadata: cwd ? [cwd] : [] },
         {
           kind: 'linkedDirsHint',
