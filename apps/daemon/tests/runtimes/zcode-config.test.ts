@@ -83,7 +83,11 @@ describe('resolveZcodeSavedProvider', () => {
         providerId: 'custom:zai',
         source: 'custom',
         apiKey: { source: 'inline', value: 'zai-key' },
-        models: [{ modelId: 'glm-5.2-flash' }, { modelId: 'GLM-5.2-Flash' }, { modelId: 'GLM-5.2' }],
+        models: [
+          { modelId: 'glm-5.2-flash' },
+          { modelId: 'GLM-5.2-Flash' },
+          { modelId: 'GLM-5.2' },
+        ],
       },
     });
   });
@@ -124,8 +128,8 @@ describe('resolveZcodeSavedProvider', () => {
       provider: {
         models: [
           { modelId: 'glm-5-turbo' },
-          { modelId: 'GLM-5.2' },
           { modelId: 'GLM-5-Turbo' },
+          { modelId: 'GLM-5.2' },
         ],
       },
     });
@@ -148,11 +152,12 @@ describe('resolveZcodeSavedProvider', () => {
     expect(resolveZcodeSavedProvider({ configPath, providerId: 'custom:zai' })).toMatchObject({
       model: {
         providerId: 'custom:zai',
-        modelId: 'GLM-Z1',
+        modelId: 'glm-z1',
       },
       provider: {
         providerId: 'custom:zai',
         apiKey: { source: 'inline', value: 'zai-key' },
+        models: [{ modelId: 'glm-z1' }, { modelId: 'GLM-Z1' }],
       },
     });
   });

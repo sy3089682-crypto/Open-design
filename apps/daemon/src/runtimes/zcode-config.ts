@@ -102,6 +102,21 @@ function zcodeWireModelId(modelId: string, wireNameById: Map<string, string>): s
   return modelId;
 }
 
+function providerModelIdsFor(
+  wireModelId: string,
+  requestedModelId: string,
+  savedModelIds: string[],
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const modelId of [wireModelId, requestedModelId, ...savedModelIds]) {
+    if (seen.has(modelId)) continue;
+    seen.add(modelId);
+    out.push(modelId);
+  }
+  return out;
+}
+
 function selectProviderId(providers: JsonRecord, requestedProviderId: string | null): string {
   if (requestedProviderId) {
     if (!isRecord(providers[requestedProviderId])) {
@@ -147,18 +162,16 @@ export function resolveZcodeSavedProvider(
     throw new Error(`ZCode provider "${providerId}" does not have a saved API key`);
   }
 
-  const modelIds = modelIdsFromProvider(savedProvider);
+  const savedModelIds = modelIdsFromProvider(savedProvider);
   const wireNameById = cachedModelNameById(options, providerId);
-  const requestedModelId = stringValue(options.modelId) ?? modelIds[0];
+  const requestedModelId = stringValue(options.modelId) ?? savedModelIds[0];
   const modelId = requestedModelId
     ? zcodeWireModelId(requestedModelId, wireNameById)
     : undefined;
   if (!modelId) {
     throw new Error(`ZCode provider "${providerId}" does not define any models`);
   }
-  if (!modelIds.includes(modelId)) {
-    modelIds.unshift(modelId);
-  }
+  const providerModelIds = providerModelIdsFor(modelId, requestedModelId, savedModelIds);
 
   const kind = stringValue(savedProvider.kind) ?? 'anthropic';
   const source = stringValue(savedProvider.source) ?? 'custom';
@@ -172,7 +185,7 @@ export function resolveZcodeSavedProvider(
       source,
       ...(baseURL ? { baseURL } : {}),
       apiKey: { source: 'inline', value: apiKey },
-      models: modelIds.map((id) => ({ modelId: id })),
+      models: providerModelIds.map((id) => ({ modelId: id })),
     },
   };
 }
