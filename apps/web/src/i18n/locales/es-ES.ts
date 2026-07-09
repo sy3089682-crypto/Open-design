@@ -455,7 +455,7 @@ export const esES: Dict = {
   'settings.cliEnvCodexApiKey': 'API key de Codex/OpenAI CLI',
   'settings.cliEnvZcodeBin': 'ZCode executable path',
   'settings.zcodeAppPathTitle': 'ZCode app',
-  'settings.zcodeAppPathHint': 'Choose ZCode.app when it was installed somewhere other than /Applications or ~/Applications. Open Design will find the bundled CLI inside the app.',
+  'settings.zcodeAppPathHint': 'Installed but not detected? Choose ZCode.app.',
   'settings.zcodeAppPathAuto': 'Auto-discover ZCode.app',
   'settings.zcodeAppPathChoose': 'Choose ZCode.app',
   'settings.zcodeAppPathSelected': 'Using ZCode.app at {path}.',

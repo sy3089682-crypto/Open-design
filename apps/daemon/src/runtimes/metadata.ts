@@ -83,6 +83,10 @@ const AGENT_INSTALL_LINKS: Record<
     installUrl: 'https://www.codebuddy.cn',
     docsUrl: 'https://www.codebuddy.cn/docs/workbuddy/Overview',
   },
+  zcode: {
+    installUrl: 'https://zcode.z.ai',
+    docsUrl: 'https://zcode.z.ai/cn/docs/welcome',
+  },
 };
 
 function sanitizeHttpsUrl(value: string | undefined): string | undefined {

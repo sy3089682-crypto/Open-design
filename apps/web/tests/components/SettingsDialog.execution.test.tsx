@@ -2613,6 +2613,62 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
     );
   });
 
+  it('shows ZCode links in the header and app picker beside diagnostic actions', () => {
+    const unavailableZcode: AgentInfo = {
+      id: 'zcode',
+      name: 'ZCode',
+      bin: 'zcode',
+      available: false,
+      version: null,
+      models: [],
+      installUrl: 'https://zcode.z.ai',
+      docsUrl: 'https://zcode.z.ai/cn/docs/welcome',
+      diagnostics: [
+        {
+          reason: 'not-on-path',
+          severity: 'error',
+          message: 'ZCode (`zcode`) was not found on your PATH.',
+          fixActions: [{ kind: 'openInstall' }, { kind: 'rescan' }],
+        },
+      ],
+    };
+    renderSettingsDialog(
+      { mode: 'daemon', agentId: 'codex' },
+      {
+        agents: [availableAgents[0]!, unavailableZcode],
+        appVersionInfo: darwinAppVersionInfo,
+      },
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Local CLI.*1 installed/i }));
+    fireEvent.click(screen.getByText('Available to install (1)'));
+
+    const zcodeCard = screen.getByRole('group', { name: 'ZCode · not installed' });
+    expect(within(zcodeCard).getByRole('link', { name: 'Install' }).getAttribute('href'))
+      .toBe('https://zcode.z.ai/');
+    expect(within(zcodeCard).getByRole('link', { name: 'Docs' }).getAttribute('href')).toBe(
+      'https://zcode.z.ai/cn/docs/welcome',
+    );
+
+    const diagnosticRow = zcodeCard.querySelector('[data-reason="not-on-path"]');
+    expect(diagnosticRow).not.toBeNull();
+    const picker = within(diagnosticRow as HTMLElement).getByRole('button', {
+      name: 'Choose ZCode.app',
+    });
+    expect(picker.closest('.agent-card-unavailable-row')).toBeNull();
+    expect(picker.closest('[data-reason="not-on-path"]')).not.toBeNull();
+    expect(within(diagnosticRow as HTMLElement).getByRole('button', { name: 'Install' }))
+      .toBeTruthy();
+    expect(
+      within(diagnosticRow as HTMLElement).getByRole('button', {
+        name: en['settings.rescan'],
+      }),
+    ).toBeTruthy();
+    expect(within(zcodeCard).queryByText('ZCode (`zcode`) was not found on your PATH.'))
+      .toBeNull();
+    expect(within(zcodeCard).getByText(en['settings.zcodeAppPathHint'])).toBeTruthy();
+  });
+
   it('keeps the previous Local CLI selection when the chosen ZCode.app rescan fails', async () => {
     const unavailableZcode: AgentInfo = {
       id: 'zcode',

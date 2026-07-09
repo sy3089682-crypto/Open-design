@@ -469,8 +469,7 @@ export const zhTW: Dict = {
   "settings.cliEnvCodexApiKey": "Codex/OpenAI CLI API key",
   "settings.cliEnvZcodeBin": "ZCode 可執行檔路徑",
   "settings.zcodeAppPathTitle": "ZCode app",
-  "settings.zcodeAppPathHint":
-    "如果 ZCode.app 沒有安裝在 /Applications 或 ~/Applications，請選擇這個 app。Open Design 會在 app 內部找到隨附的 CLI。",
+  "settings.zcodeAppPathHint": "Installed but not detected? Choose ZCode.app.",
   "settings.zcodeAppPathAuto": "自動尋找 ZCode.app",
   "settings.zcodeAppPathChoose": "選擇 ZCode.app",
   "settings.zcodeAppPathSelected": "正在使用 {path} 中的 ZCode.app。",

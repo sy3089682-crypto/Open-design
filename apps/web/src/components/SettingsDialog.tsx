@@ -102,6 +102,7 @@ import {
   modelMaxTokensDefault,
 } from '../state/maxTokens';
 import type {
+  AgentDiagnostic,
   AgentInfo,
   AgentModelChoice,
   ApiProtocol,
@@ -4806,12 +4807,22 @@ export function SettingsDialog({
                           const hasLinks = Boolean(
                             installUrl ||
                             docsUrl ||
-                            hasCliEnvPathField ||
-                            hasZcodeAppPicker,
+                            hasCliEnvPathField,
                           );
                           const description = AGENT_SHORT_DESCRIPTIONS[a.id];
                           const agentName = displayAgentName(a);
                           const diagnosticHandlers = diagnosticHandlersForAgent(a);
+                          const diagnostics: AgentDiagnostic[] =
+                            hasZcodeAppPicker && (a.diagnostics ?? []).length === 0
+                              ? [
+                                  {
+                                    reason: 'not-on-path',
+                                    severity: 'error',
+                                    message: t('settings.zcodeAppPathHint'),
+                                    fixActions: [{ kind: 'openInstall' }, { kind: 'rescan' }],
+                                  },
+                                ]
+                              : (a.diagnostics ?? []);
                           const cardLabel = `${agentName} · ${t('common.notInstalled')}`;
                           return (
                             <div
@@ -4878,22 +4889,7 @@ export function SettingsDialog({
                                         {t('settings.agentInstall.configurePath')}
                                       </button>
                                     ) : null}
-                                    {hasZcodeAppPicker ? (
-                                      <button
-                                        type="button"
-                                        className="agent-card-link agent-card-link--ghost"
-                                        onClick={() => void chooseZcodeApp()}
-                                        disabled={agentRescanRunning}
-                                      >
-                                        {t('settings.zcodeAppPathChoose')}
-                                      </button>
-                                    ) : null}
                                   </div>
-                                ) : null}
-                                {hasZcodeAppPicker && zcodeAppNotice ? (
-                                  <p className="hint" role="status">
-                                    {zcodeAppNotice}
-                                  </p>
                                 ) : null}
                               </div>
                               {/* Why is it unavailable? not-on-path vs a broken
@@ -4902,13 +4898,37 @@ export function SettingsDialog({
                                   card width on its own row below the
                                   logo/name/links so it never crowds the inline
                                   Docs/Install actions. */}
-                              {(a.diagnostics ?? []).map((diagnostic, i) => (
+                              {diagnostics.map((diagnostic, i) => (
                                 <AgentDiagnosticRow
                                   key={`${diagnostic.reason}-${i}`}
-                                  diagnostic={diagnostic}
+                                  diagnostic={
+                                    hasZcodeAppPicker
+                                      ? {
+                                          ...diagnostic,
+                                          message: t('settings.zcodeAppPathHint'),
+                                        }
+                                      : diagnostic
+                                  }
                                   handlers={diagnosticHandlers}
+                                  extraActions={
+                                    hasZcodeAppPicker
+                                      ? [
+                                          {
+                                            key: 'choose-zcode-app',
+                                            label: t('settings.zcodeAppPathChoose'),
+                                            onClick: () => void chooseZcodeApp(),
+                                            disabled: agentRescanRunning,
+                                          },
+                                        ]
+                                      : undefined
+                                  }
                                 />
                               ))}
+                              {hasZcodeAppPicker && zcodeAppNotice ? (
+                                <p className="hint" role="status">
+                                  {zcodeAppNotice}
+                                </p>
+                              ) : null}
                             </div>
                           );
                         })}
