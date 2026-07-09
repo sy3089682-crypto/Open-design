@@ -2826,6 +2826,63 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
     });
   });
 
+  it('preserves concurrent edits made while the ZCode.app rescan is pending', async () => {
+    const unavailableZcode: AgentInfo = {
+      id: 'zcode',
+      name: 'ZCode',
+      bin: 'zcode',
+      available: false,
+      version: null,
+      models: [],
+    };
+    openZcodeAppDialogMock.mockResolvedValue({
+      status: 'selected',
+      path: '/Custom Apps/ZCode.app',
+    });
+    const pending = deferred<AgentInfo[]>();
+    const onRefreshAgents = vi.fn<OnRefreshAgents>().mockReturnValue(pending.promise);
+    const { onPersist } = renderSettingsDialog(
+      { mode: 'daemon', agentId: 'codex' },
+      {
+        agents: [availableAgents[0]!, unavailableZcode],
+        appVersionInfo: darwinAppVersionInfo,
+        onRefreshAgents,
+      },
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Local CLI.*1 installed/i }));
+    fireEvent.click(screen.getByText('Available to install (1)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose ZCode.app' }));
+
+    await waitFor(() => {
+      expect(onRefreshAgents).toHaveBeenCalledWith({
+        throwOnError: true,
+        agentCliEnv: {},
+        zcodeAppPath: '/Custom Apps/ZCode.app',
+      });
+    });
+    fireEvent.change(screen.getByLabelText('Codex home'), {
+      target: { value: ' ~/.codex-during-zcode-rescan ' },
+    });
+    pending.resolve([availableAgents[0]!, unavailableZcode]);
+
+    await screen.findByText(
+      'Selected ZCode.app at /Custom Apps/ZCode.app, but ZCode is not ready yet. Rescan after ZCode finishes installing or signing in.',
+    );
+    await waitForPersist(
+      onPersist,
+      expect.objectContaining({
+        mode: 'daemon',
+        agentId: 'codex',
+        agentCliEnv: {
+          codex: { CODEX_HOME: '~/.codex-during-zcode-rescan' },
+        },
+        zcodeAppPath: '/Custom Apps/ZCode.app',
+      }),
+      {},
+    );
+  });
+
   it('rejects a non-ZCode app bundle before saving or rescanning', async () => {
     const unavailableZcode: AgentInfo = {
       id: 'zcode',

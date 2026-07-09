@@ -16,6 +16,7 @@ import {
   buildAuthDiagnostic,
   buildExecutableDiagnostic,
   buildNotInvocableDiagnostic,
+  buildZcodeAppPathDiagnostic,
   type NotInvocableCause,
 } from './diagnostics.js';
 import type {
@@ -212,6 +213,13 @@ async function probe(
   // hand even though the real launch path is healthy.
   const launch = resolveAgentLaunch(def, configuredEnv, options);
   if (!launch.selectedPath || !launch.launchPath) {
+    const zcodeAppPath =
+      def.id === 'zcode' && typeof options.zcodeAppPath === 'string'
+        ? options.zcodeAppPath.trim()
+        : '';
+    if (zcodeAppPath) {
+      return unavailableAgent(def, [buildZcodeAppPathDiagnostic(zcodeAppPath)]);
+    }
     return unavailableAgent(def, [buildExecutableDiagnostic(def, configuredEnv)]);
   }
   const probeEnv = applyAgentLaunchEnv(

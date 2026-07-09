@@ -535,6 +535,36 @@ fsTest('resolveAgentExecutable does not fall back when a configured ZCode app pa
   }
 });
 
+fsTest('detectAgents surfaces a stale saved ZCode.app path diagnostic', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'od-zcode-invalid-app-diagnostic-'));
+  try {
+    return await withEnvSnapshot(['PATH', 'OD_AGENT_HOME', 'ZCODE_BIN'], async () => {
+      const wrongApp = join(root, 'Applications', 'ZCode.app');
+      mkdirSync(wrongApp, { recursive: true });
+      process.env.PATH = '';
+      process.env.OD_AGENT_HOME = join(root, 'home-without-zcode');
+      delete process.env.ZCODE_BIN;
+
+      const agents = await withPlatform('darwin', () =>
+        detectAgents({}, { zcodeAppPath: wrongApp }),
+      );
+      const zcode = agents.find((agent) => agent.id === 'zcode');
+
+      assert.ok(zcode);
+      assert.equal(zcode.available, false);
+      assert.equal(zcode.diagnostics?.[0]?.reason, 'configured-app-path-invalid');
+      assert.equal(zcode.diagnostics?.[0]?.detail, wrongApp);
+      assert.match(
+        zcode.diagnostics?.[0]?.message ?? '',
+        /saved ZCode\.app path no longer contains a runnable ZCode executable/,
+      );
+      assert.deepEqual(zcode.diagnostics?.[0]?.fixActions, [{ kind: 'rescan' }]);
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 fsTest('resolveAgentExecutable prefers ZCODE_BIN over the discovered ZCode app bundle', () => {
   const home = mkdtempSync(join(tmpdir(), 'od-zcode-app-precedence-'));
   try {

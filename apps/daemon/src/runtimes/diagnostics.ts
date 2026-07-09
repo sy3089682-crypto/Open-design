@@ -51,6 +51,17 @@ export function buildExecutableDiagnostic(
   };
 }
 
+export function buildZcodeAppPathDiagnostic(appPath: string): AgentDiagnostic {
+  return {
+    reason: 'configured-app-path-invalid',
+    severity: 'error',
+    message:
+      'The saved ZCode.app path no longer contains a runnable ZCode executable. Choose ZCode.app again or clear the saved selection, then rescan.',
+    detail: appPath,
+    fixActions: [{ kind: 'rescan' }],
+  };
+}
+
 export type NotInvocableCause = 'not-executable' | 'missing-target';
 
 // A file matched but `--version` could not spawn it. Permission failures are
