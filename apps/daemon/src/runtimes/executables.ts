@@ -206,16 +206,18 @@ function zcodeExecutableFromAppPath(appPath: string | null | undefined): string 
 }
 
 function hasExplicitZcodeAppPath(options: AgentExecutableResolutionOptions): boolean {
-  return typeof options.zcodeAppPath === 'string' && options.zcodeAppPath.trim().length > 0;
+  return (
+    process.platform === 'darwin' &&
+    typeof options.zcodeAppPath === 'string' &&
+    options.zcodeAppPath.trim().length > 0
+  );
 }
 
 function zcodeBundleExecutable(options: AgentExecutableResolutionOptions = {}): string | null {
+  if (process.platform !== 'darwin') return null;
   if (hasExplicitZcodeAppPath(options)) {
     return zcodeExecutableFromAppPath(options.zcodeAppPath);
   }
-  const configured = zcodeExecutableFromAppPath(options.zcodeAppPath);
-  if (configured) return configured;
-  if (process.platform !== 'darwin') return null;
   const home = process.env.OD_AGENT_HOME?.trim() || homedir();
   const appCandidates = [
     path.join(home, 'Applications', 'ZCode.app', 'Contents', 'Resources', 'glm', 'zcode.cjs'),

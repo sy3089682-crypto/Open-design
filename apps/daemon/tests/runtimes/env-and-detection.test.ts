@@ -535,6 +535,35 @@ fsTest('resolveAgentExecutable does not fall back when a configured ZCode app pa
   }
 });
 
+fsTest('resolveAgentExecutable ignores a configured ZCode app path off macOS', () => {
+  const root = mkdtempSync(join(tmpdir(), 'od-zcode-non-mac-app-'));
+  try {
+    return withEnvSnapshot(['PATH', 'OD_AGENT_HOME', 'ZCODE_BIN'], () => {
+      const wrongApp = join(root, 'Applications', 'ZCode.app');
+      const pathBin = join(root, 'bin', 'zcode');
+      mkdirSync(wrongApp, { recursive: true });
+      mkdirSync(dirname(pathBin), { recursive: true });
+      writeFileSync(pathBin, '#!/bin/sh\nexit 0\n');
+      chmodSync(pathBin, 0o755);
+      process.env.PATH = dirname(pathBin);
+      process.env.OD_AGENT_HOME = join(root, 'home-without-zcode');
+      delete process.env.ZCODE_BIN;
+
+      const resolved = withPlatform('linux', () =>
+        resolveAgentExecutable(
+          minimalAgentDef({ id: 'zcode', bin: 'zcode' }),
+          {},
+          { zcodeAppPath: wrongApp },
+        ),
+      );
+
+      assert.equal(resolved, pathBin);
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 fsTest('detectAgents surfaces a stale saved ZCode.app path diagnostic', async () => {
   const root = mkdtempSync(join(tmpdir(), 'od-zcode-invalid-app-diagnostic-'));
   try {
