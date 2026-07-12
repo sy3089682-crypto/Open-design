@@ -42,6 +42,18 @@ export type StartedZcodeProtocolTurn = {
 
 const DEFAULT_DELIVERY_KIND = 'desktop-continuous';
 
+export class ZcodeResumeSessionMissingError extends Error {
+  readonly sessionId: string;
+
+  constructor(sessionId: string, cause: unknown) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    super(`ZCode resume session is no longer available: ${sessionId}. ${message}`);
+    this.name = 'ZcodeResumeSessionMissingError';
+    this.sessionId = sessionId;
+    this.cause = cause;
+  }
+}
+
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -62,6 +74,12 @@ function sessionIdFromCreateResponse(response: ZcodeProtocolResponse): string {
     throw new Error('zcode session/create did not return a sessionId');
   }
   return sessionId;
+}
+
+function isZcodeResumeMissingError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /(?:session|conversation).*(?:not found|missing|expired|gone|unavailable|does not exist)|(?:not found|missing).*(?:session|conversation)/i
+    .test(message);
 }
 
 function workspaceFor(cwd: string, workspaceKey?: string): JsonRecord {
@@ -116,14 +134,24 @@ export async function startZcodeProtocolTurn({
       model: providerSelection.model,
     });
     const trimmedResumeSessionId = resumeSessionId?.trim() || null;
-    const sessionId = trimmedResumeSessionId
-      ? sessionIdFromCreateResponse(
+    let sessionId: string;
+    if (trimmedResumeSessionId) {
+      try {
+        sessionId = sessionIdFromCreateResponse(
           await request('session/resume', {
             sessionId: trimmedResumeSessionId,
             workspace,
           }),
-        )
-      : sessionIdFromCreateResponse(await request('session/create', { workspace }));
+        );
+      } catch (error) {
+        if (isZcodeResumeMissingError(error)) {
+          throw new ZcodeResumeSessionMissingError(trimmedResumeSessionId, error);
+        }
+        throw error;
+      }
+    } else {
+      sessionId = sessionIdFromCreateResponse(await request('session/create', { workspace }));
+    }
 
     if (mode?.trim()) {
       await request('session/setMode', { sessionId, mode: mode.trim() });

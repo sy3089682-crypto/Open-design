@@ -2996,6 +2996,282 @@ setInterval(() => {}, 1000);
     }
   });
 
+  it('auto-reseeds a ZCode turn when the persisted session is missing', async () => {
+    const daemonHome = mkdtempSync(join(tmpdir(), 'od-zcode-resume-home-'));
+    const dataDir = process.env.OD_DATA_DIR;
+    if (!dataDir) throw new Error('OD_DATA_DIR is required for daemon sandbox tests');
+    const zcodeHome = resolveSandboxRuntimeConfig(true, dataDir).roots.agentHomeDir;
+    const tracePath = join(daemonHome, 'resume-trace.jsonl');
+    tempDirs.push(daemonHome);
+    mkdirSync(join(zcodeHome, '.zcode', 'v2'), { recursive: true });
+    writeFileSync(
+      join(zcodeHome, '.zcode', 'v2', 'config.json'),
+      JSON.stringify({
+        provider: {
+          'builtin:bigmodel': {
+            kind: 'anthropic',
+            source: 'custom',
+            options: {
+              apiKey: 'fake-zcode-api-key',
+              baseURL: 'https://open.bigmodel.cn/api/anthropic',
+            },
+            models: { 'GLM-5.2': {} },
+          },
+        },
+      }),
+      'utf8',
+    );
+
+    const projectId = `zcode_resume_${randomUUID()}`;
+    const projectResponse = await fetch(`${baseUrl}/api/projects`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: projectId,
+        name: 'ZCode resume smoke',
+        metadata: { kind: 'prototype' },
+        skipDiscoveryBrief: true,
+      }),
+    });
+    expect(projectResponse.status).toBe(200);
+    const projectBody = await projectResponse.json() as { conversationId: string };
+    const conversationId = projectBody.conversationId;
+
+    const previousTracePath = process.env.OD_ZCODE_FAKE_TRACE_PATH;
+    const previousSandboxMode = process.env.OD_SANDBOX_MODE;
+    const previousHome = process.env.HOME;
+    const previousUserProfile = process.env.USERPROFILE;
+    const configResponse = await fetch(`${baseUrl}/api/app-config`);
+    const previousConfig = await configResponse.json() as {
+      config?: { agentCliEnv?: unknown; zcodeAppPath?: unknown };
+    };
+    const hadPreviousAgentCliEnv = Object.prototype.hasOwnProperty.call(previousConfig.config ?? {}, 'agentCliEnv');
+    const previousAgentCliEnv = previousConfig.config?.agentCliEnv;
+    const hadPreviousZcodeAppPath = Object.prototype.hasOwnProperty.call(previousConfig.config ?? {}, 'zcodeAppPath');
+    const previousZcodeAppPath = previousConfig.config?.zcodeAppPath;
+    await fetch(`${baseUrl}/api/app-config`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentCliEnv: {}, zcodeAppPath: null }),
+    });
+    process.env.OD_SANDBOX_MODE = '1';
+    process.env.HOME = daemonHome;
+    process.env.USERPROFILE = daemonHome;
+    process.env.OD_ZCODE_FAKE_TRACE_PATH = tracePath;
+
+    try {
+      await withFakeAgent(
+        'zcode',
+        `
+const fs = require('node:fs');
+
+if (process.argv[2] === '--version') {
+  console.log('zcode 0.14.9');
+  process.exit(0);
+}
+if (process.argv[2] !== 'app-server') {
+  console.error('unexpected args: ' + process.argv.slice(2).join(' '));
+  process.exit(1);
+}
+
+const tracePath = process.env.OD_ZCODE_FAKE_TRACE_PATH;
+function trace(entry) {
+  if (tracePath) fs.appendFileSync(tracePath, JSON.stringify(entry) + '\\n');
+}
+function traceEntries() {
+  if (!tracePath || !fs.existsSync(tracePath)) return [];
+  return fs.readFileSync(tracePath, 'utf8')
+    .trim()
+    .split('\\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+}
+function send(frame) {
+  process.stdout.write(JSON.stringify(frame) + '\\n');
+}
+function respond(id, result) {
+  send({ id, result });
+}
+function completeTurn(sessionId, requestId, label) {
+  respond(requestId, {
+    accepted: true,
+    sessionId,
+    stateRevision: 1,
+  });
+  setTimeout(() => {
+    send({
+      method: 'session/event',
+      params: {
+        seq: 1,
+        sessionId,
+        payload: { kind: 'text_delta', delta: label },
+      },
+    });
+    send({
+      method: 'session/event',
+      params: {
+        seq: 2,
+        sessionId,
+        payload: {
+          resultType: 'success',
+          usage: { inputTokens: 3, outputTokens: 2 },
+          duration: 10,
+        },
+      },
+    });
+    send({
+      method: 'state.updated',
+      params: {
+        reason: 'prompt_completed',
+        sessionId,
+        revision: 2,
+        scope: 'session',
+        patch: {},
+      },
+    });
+  }, 10);
+}
+
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  input += chunk;
+  const lines = input.split('\\n');
+  input = lines.pop() || '';
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const request = JSON.parse(trimmed);
+    if (!request.method) continue;
+    trace({ method: request.method, params: request.params });
+    switch (request.method) {
+      case 'workspace/upsertModelProvider':
+      case 'workspace/setDefaultModel':
+      case 'session/setMode':
+        respond(request.id, { ok: true });
+        break;
+      case 'session/create': {
+        const created = traceEntries()
+          .filter((entry) => entry.method === 'session/create')
+          .length;
+        const sessionId = created <= 1 ? 'sess-stale' : 'sess-fresh';
+        respond(request.id, { session: { sessionId } });
+        break;
+      }
+      case 'session/resume':
+        send({
+          id: request.id,
+          error: {
+            message: 'session not found',
+            code: 'SESSION_NOT_FOUND',
+          },
+        });
+        break;
+      case 'session/subscribe':
+        respond(request.id, {
+          eventSeq: 0,
+          events: [],
+          sessionId: request.params.sessionId,
+        });
+        break;
+      case 'session/send':
+        completeTurn(
+          request.params.sessionId,
+          request.id,
+          request.params.sessionId === 'sess-fresh' ? 'fresh reply' : 'stale reply',
+        );
+        break;
+      default:
+        send({ id: request.id, error: { message: 'unexpected method ' + request.method } });
+    }
+  }
+});
+process.on('SIGTERM', () => process.exit(0));
+setInterval(() => {}, 1000);
+`,
+        async () => {
+          const runTurn = async (message: string) => {
+            const response = await fetch(`${baseUrl}/api/runs`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                projectId,
+                conversationId,
+                assistantMessageId: `assistant_zcode_${randomUUID()}`,
+                clientRequestId: `client_zcode_${randomUUID()}`,
+                agentId: 'zcode',
+                message,
+                currentPrompt: message,
+              }),
+            });
+            expect(response.status).toBe(202);
+            const body = await response.json() as { runId: string };
+            const status = await waitForRunStatus(baseUrl, body.runId);
+            expect(status.status).toBe('succeeded');
+            return body.runId;
+          };
+
+          await runTurn('first request');
+          const secondRunId = await runTurn('second request');
+
+          const trace = readFileSync(tracePath, 'utf8')
+            .trim()
+            .split('\\n')
+            .map((line) => JSON.parse(line) as { method?: string; params?: { sessionId?: string } });
+          expect(trace.filter((entry) => entry.method === 'session/resume')).toEqual([
+            expect.objectContaining({
+              params: expect.objectContaining({ sessionId: 'sess-stale' }),
+            }),
+          ]);
+          expect(
+            trace
+              .filter((entry) => entry.method === 'session/create')
+              .map((entry) => entry.params?.sessionId ?? null),
+          ).toHaveLength(2);
+          expect(
+            trace
+              .filter((entry) => entry.method === 'session/send')
+              .map((entry) => entry.params?.sessionId),
+          ).toEqual(['sess-stale', 'sess-fresh']);
+
+          const eventsResponse = await fetch(`${baseUrl}/api/runs/${secondRunId}/events`);
+          const eventsBody = await readSseUntil(eventsResponse, 'event: end');
+          expect(eventsBody).toContain('agent_resume_auto_reseed');
+          expect(eventsBody).toContain('fresh reply');
+        },
+      );
+    } finally {
+      if (previousTracePath == null) {
+        delete process.env.OD_ZCODE_FAKE_TRACE_PATH;
+      } else {
+        process.env.OD_ZCODE_FAKE_TRACE_PATH = previousTracePath;
+      }
+      if (previousSandboxMode == null) {
+        delete process.env.OD_SANDBOX_MODE;
+      } else {
+        process.env.OD_SANDBOX_MODE = previousSandboxMode;
+      }
+      if (previousHome == null) {
+        delete process.env.HOME;
+      } else {
+        process.env.HOME = previousHome;
+      }
+      if (previousUserProfile == null) {
+        delete process.env.USERPROFILE;
+      } else {
+        process.env.USERPROFILE = previousUserProfile;
+      }
+      await fetch(`${baseUrl}/api/app-config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agentCliEnv: hadPreviousAgentCliEnv ? previousAgentCliEnv : {},
+          zcodeAppPath: hadPreviousZcodeAppPath ? previousZcodeAppPath : null,
+        }),
+      });
+    }
+  });
+
   it('classifies ZCode setup failures as execution errors instead of auth prompts', async () => {
     const daemonHome = mkdtempSync(join(tmpdir(), 'od-zcode-http-home-'));
     const dataDir = process.env.OD_DATA_DIR;

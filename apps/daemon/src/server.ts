@@ -350,7 +350,10 @@ import { createCopilotStreamHandler } from './copilot-stream.js';
 import { createJsonEventStreamHandler } from './runtimes/json-event-stream.js';
 import { resolveZcodeSavedProvider } from './runtimes/zcode-config.js';
 import { createZcodeProtocolClient } from './runtimes/zcode-protocol.js';
-import { startZcodeProtocolTurn } from './runtimes/zcode-session.js';
+import {
+  startZcodeProtocolTurn,
+  ZcodeResumeSessionMissingError,
+} from './runtimes/zcode-session.js';
 import {
   antigravityAuthGuidance,
   antigravityQuotaGuidance,
@@ -7258,6 +7261,38 @@ export async function startServer({
           `[zcode] session action=${zcodeResumeSessionId ? 'resume' : 'create'} sessionId=${zcodeTurn.sessionId} runId=${run.id} conversationId=${run.conversationId ?? 'none'} model=${zcodeModel ?? 'default'}`,
         );
       } catch (error) {
+        if (
+          error instanceof ZcodeResumeSessionMissingError &&
+          agentResumeCtx.isResuming &&
+          run.conversationId &&
+          !run.cancelRequested
+        ) {
+          clearAgentSession(db, run.conversationId, def.id);
+          if (!run.resumeAutoReseeded) {
+            run.resumeAutoReseeded = true;
+            run.resumeAutoReseededFrom = agentResumeCtx.resumeSessionId ?? null;
+            run.nativeSessionRecovery = markNativeSessionAutoReseeded({
+              previous: run.nativeSessionRecovery,
+              agentId: def.id,
+              previousSessionId: agentResumeCtx.resumeSessionId,
+            });
+            publishNativeSessionRecoveryMetadata();
+            design.runs.emit(run, 'diagnostic', {
+              type: 'agent_resume_auto_reseed',
+              agent_id: def.id,
+              reason: 'resume_failed',
+              previous_session_id: agentResumeCtx.resumeSessionId ?? null,
+              stale_session_cleared: true,
+              nativeSessionRecovery: run.nativeSessionRecovery,
+            });
+            clearZcodeTerminalDrainTimer();
+            zcodeProtocolClient?.dispose?.();
+            if (child && !child.killed) design.runs.signalChild(run, 'SIGTERM');
+            watchdogRetryRestarted = true;
+            scheduleRetryRestart(0);
+            return;
+          }
+        }
         if (!agentStreamError) {
           flushVisibleAgentStderr();
           agentStreamError = error instanceof Error ? error.message : String(error);

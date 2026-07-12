@@ -82,7 +82,6 @@ export const DEFAULT_CONFIG: AppConfig = {
   agentModels: {},
   agentCliEnv: {},
   agentCliEnvIntent: {},
-  zcodeAppPath: null,
   pet: DEFAULT_PET,
   notifications: DEFAULT_NOTIFICATIONS,
   orbit: DEFAULT_ORBIT,
@@ -1057,7 +1056,9 @@ export async function syncConfigToDaemon(
     agentModels: config.agentModels,
     agentCliEnv: config.agentCliEnv,
     agentCliEnvIntent: config.agentCliEnvIntent,
-    zcodeAppPath: config.zcodeAppPath ?? null,
+    ...(Object.prototype.hasOwnProperty.call(config, 'zcodeAppPath')
+      ? { zcodeAppPath: config.zcodeAppPath ?? null }
+      : {}),
     skillId: config.skillId,
     designSystemId: config.designSystemId,
     disabledSkills: config.disabledSkills,

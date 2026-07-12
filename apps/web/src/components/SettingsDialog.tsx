@@ -1182,7 +1182,9 @@ export function agentRefreshOptionsForConfig(cfg: AppConfig): AgentRefreshOption
   return {
     throwOnError: true,
     agentCliEnv: cfg.agentCliEnv ?? {},
-    zcodeAppPath: cfg.zcodeAppPath ?? null,
+    ...(Object.prototype.hasOwnProperty.call(cfg, 'zcodeAppPath')
+      ? { zcodeAppPath: cfg.zcodeAppPath ?? null }
+      : {}),
   };
 }
 
@@ -2313,7 +2315,9 @@ export function SettingsDialog({
           model: choice.model || undefined,
           reasoning: choice.reasoning || undefined,
           agentCliEnv: cfg.agentCliEnv ?? {},
-          zcodeAppPath: cfg.zcodeAppPath ?? null,
+          ...(Object.prototype.hasOwnProperty.call(cfg, 'zcodeAppPath')
+            ? { zcodeAppPath: cfg.zcodeAppPath ?? null }
+            : {}),
         },
         controller.signal,
       );

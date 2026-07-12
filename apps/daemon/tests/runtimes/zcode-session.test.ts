@@ -7,6 +7,7 @@ import type {
 import {
   startZcodeProtocolTurn,
   type ZcodeProtocolClientLike,
+  ZcodeResumeSessionMissingError,
 } from '../../src/runtimes/zcode-session.js';
 import type { ZcodeSavedProviderSelection } from '../../src/runtimes/zcode-config.js';
 
@@ -176,6 +177,33 @@ describe('startZcodeProtocolTurn', () => {
       deliveryKind: 'desktop-continuous',
     });
     expect(requestAt(client, 5).params).toEqual({ sessionId: 'sess_existing', content: 'follow-up' });
+  });
+
+  it('throws a typed resume-missing error when session/resume is gone', async () => {
+    const client = new FakeZcodeClient();
+    client.request = async (request: ZcodeProtocolRequest) => {
+      client.requests.push(request);
+      if (request.method === 'session/resume') {
+        throw new Error('zcode app-server returned error: session not found');
+      }
+      return { id: request.id, result: { ok: true } };
+    };
+
+    await expect(
+      startZcodeProtocolTurn({
+        client,
+        cwd: '/tmp/open-design-project',
+        mode: 'yolo',
+        onEvent: () => undefined,
+        prompt: 'follow-up',
+        providerSelection,
+        resumeSessionId: 'sess_missing',
+      }),
+    ).rejects.toMatchObject({
+      name: 'ZcodeResumeSessionMissingError',
+      sessionId: 'sess_missing',
+    } satisfies Partial<ZcodeResumeSessionMissingError>);
+    expect(client.notifications.size).toBe(0);
   });
 
   it('unsubscribes notifications when setup fails', async () => {

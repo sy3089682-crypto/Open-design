@@ -1365,6 +1365,8 @@ function AppInner() {
         options && Object.prototype.hasOwnProperty.call(options, 'agentCliEnv');
       const hasZcodeAppPathOption =
         options && Object.prototype.hasOwnProperty.call(options, 'zcodeAppPath');
+      const hasHydratedZcodeAppPath =
+        Object.prototype.hasOwnProperty.call(config, 'zcodeAppPath');
       if (
         hasAgentCliEnvOption
       ) {
@@ -1373,9 +1375,11 @@ function AppInner() {
           agentCliEnv: hasAgentCliEnvOption
             ? options.agentCliEnv ?? {}
             : config.agentCliEnv ?? {},
-          zcodeAppPath: hasZcodeAppPathOption
-            ? options.zcodeAppPath ?? null
-            : config.zcodeAppPath ?? null,
+          ...(hasZcodeAppPathOption
+            ? { zcodeAppPath: options.zcodeAppPath ?? null }
+            : hasHydratedZcodeAppPath
+              ? { zcodeAppPath: config.zcodeAppPath ?? null }
+              : {}),
         });
         amrModelsRef.current = null;
         saveConfig(nextConfig);
