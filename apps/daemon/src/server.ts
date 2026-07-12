@@ -5938,6 +5938,7 @@ export async function startServer({
     let zcodeTerminalDrainTimer: ReturnType<typeof setTimeout> | null = null;
     let zcodeTerminalStatus: 'completed' | 'failed' | null = null;
     let zcodeTerminalUsageSeen = false;
+    const zcodeFinalResultTimeoutMs = 10_000;
     const clearForcedChildShutdown = () => {
       for (const timer of forcedChildShutdownTimers) clearTimeout(timer);
       forcedChildShutdownTimers = [];
@@ -5976,6 +5977,24 @@ export async function startServer({
         if (child && !child.killed) design.runs.signalChild(run, 'SIGTERM');
         scheduleForcedChildShutdown();
       }, delayMs);
+    };
+    const failZcodeTurnWithoutFinalResult = () => {
+      clearZcodeTerminalDrainTimer();
+      zcodeTerminalDrainTimer = setTimeout(() => {
+        zcodeTerminalDrainTimer = null;
+        if (!agentStreamError && zcodeTerminalStatus === 'completed' && !zcodeTerminalUsageSeen) {
+          agentStreamError = 'ZCode completed the prompt before sending final-result usage.';
+          send('error', createSseErrorPayload(
+            'AGENT_EXECUTION_FAILED',
+            agentStreamError,
+            { retryable: true },
+          ));
+        }
+        zcodeTurn?.unsubscribe?.();
+        zcodeProtocolClient?.dispose?.();
+        if (child && !child.killed) design.runs.signalChild(run, 'SIGTERM');
+        scheduleForcedChildShutdown();
+      }, zcodeFinalResultTimeoutMs);
     };
     const failForInactivity = () => {
       if (run.cancelRequested || design.runs.isTerminal(run.status)) return;
@@ -7206,20 +7225,28 @@ export async function startServer({
           mode: 'yolo',
           onEvent: (ev) => {
             sendAgentEvent(ev);
-            if (ev?.type === 'usage' && zcodeTerminalStatus === 'completed') {
+            if (ev?.type === 'usage') {
               zcodeTerminalUsageSeen = true;
-              finishZcodeTurnAfterDrain(150);
+              if (zcodeTerminalStatus === 'completed') {
+                run.turnCompletedCleanly = true;
+                finishZcodeTurnAfterDrain(150);
+              }
               return;
             }
             if (ev?.type !== 'status') return;
             if (ev.label === 'completed') {
-              run.turnCompletedCleanly = true;
+              if (zcodeTerminalUsageSeen) {
+                run.turnCompletedCleanly = true;
+                finishZcodeTurnAfterDrain(150);
+              } else {
+                failZcodeTurnWithoutFinalResult();
+              }
             }
             if (ev.label === 'completed' || ev.label === 'failed') {
               zcodeTerminalStatus = ev.label;
-              finishZcodeTurnAfterDrain(
-                ev.label === 'completed' && !zcodeTerminalUsageSeen ? 1000 : 150,
-              );
+              if (ev.label === 'failed') {
+                finishZcodeTurnAfterDrain(150);
+              }
             }
           },
           prompt: composed,
@@ -7394,6 +7421,19 @@ export async function startServer({
       }
       parseBufferedAntigravityGeminiJsonEventStream();
       flushAgentTitleMarkerBuffer();
+      if (
+        def.streamFormat === 'zcode-protocol' &&
+        zcodeTerminalStatus === 'completed' &&
+        !zcodeTerminalUsageSeen &&
+        !agentStreamError
+      ) {
+        agentStreamError = 'ZCode completed the prompt before sending final-result usage.';
+        send('error', createSseErrorPayload(
+          'AGENT_EXECUTION_FAILED',
+          agentStreamError,
+          { retryable: true },
+        ));
+      }
       if (agentStreamError) {
         markRpcCloseReason('stream_error');
         return finishWithRetryDecision('failed', code === 0 ? 1 : (code ?? 1), signal ?? null);

@@ -96,6 +96,22 @@ describe('createZcodeProtocolClient', () => {
     );
   });
 
+  it('rejects pending requests on asynchronous stdin write failures', async () => {
+    const child = createFakeChild();
+    const client = createZcodeProtocolClient(child);
+    clients.push(client);
+
+    const pending = client.request({
+      id: 'req-stdin-error',
+      method: 'session/list',
+      params: {},
+    });
+
+    child.stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+
+    await expect(pending).rejects.toThrow('zcode app-server stdin failed: write EPIPE');
+  });
+
   it('dispatches async notification frames (no pending id) to registered listeners', async () => {
     const child = createFakeChild();
     const client = createZcodeProtocolClient(child);
@@ -232,6 +248,25 @@ describe('createZcodeProtocolClient', () => {
     expect(stdinPayload).toBe(
       `${JSON.stringify({ id: 'srv-9', result: { headersApplied: true } })}\n`,
     );
+  });
+
+  it('handles asynchronous stdin errors after server→client response writes', async () => {
+    const child = createFakeChild();
+    const client = createZcodeProtocolClient(child);
+    clients.push(client);
+
+    const pending = client.request({
+      id: 'req-during-respond',
+      method: 'session/list',
+      params: {},
+    });
+
+    expect(() => client.respond('srv-epipe', { headersApplied: true })).not.toThrow();
+    expect(() =>
+      child.stdin.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })),
+    ).not.toThrow();
+
+    await expect(pending).rejects.toThrow('zcode app-server stdin failed: write EPIPE');
   });
 
   it('respond throws after dispose', () => {

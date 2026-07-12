@@ -2916,7 +2916,7 @@ process.stdin.on('data', (chunk) => {
                 },
               },
             });
-          }, 25);
+          }, 1250);
         }, 10);
         break;
       default:

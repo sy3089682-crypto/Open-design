@@ -137,6 +137,12 @@ export function createZcodeProtocolClient(child: ChildProcess) {
     rejectPending(error);
   };
 
+  const onStdinError = (error: Error) => {
+    rejectPending(
+      new Error(`zcode app-server stdin failed: ${error.message}`),
+    );
+  };
+
   const onClose = () => {
     rejectPending(
       new Error(`zcode app-server exited before responding. stderr: ${stderrTail}`),
@@ -145,6 +151,7 @@ export function createZcodeProtocolClient(child: ChildProcess) {
 
   child.stdout?.on('data', onStdout);
   child.stderr?.on('data', onStderr);
+  child.stdin?.on('error', onStdinError);
   child.on('error', onError);
   child.on('close', onClose);
 
@@ -234,6 +241,7 @@ export function createZcodeProtocolClient(child: ChildProcess) {
       disposed = true;
       child.stdout?.off('data', onStdout);
       child.stderr?.off('data', onStderr);
+      child.stdin?.off('error', onStdinError);
       child.off('error', onError);
       child.off('close', onClose);
       notificationListeners.clear();

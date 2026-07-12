@@ -2813,6 +2813,38 @@ setInterval(() => {}, 1000);
     );
   });
 
+  it('reports a failed ZCode connection test when app-server closes stdin before replying', async () => {
+    await withFakeZcodeSavedConfig(async () =>
+      withFakeZcode(
+        `
+if (process.argv[2] === '--version') {
+  console.log('zcode 0.14.9');
+  process.exit(0);
+}
+if (process.argv[2] !== 'app-server') {
+  console.error('unexpected args: ' + process.argv.slice(2).join(' '));
+  process.exit(1);
+}
+
+process.stdin.destroy();
+setImmediate(() => process.exit(0));
+process.on('SIGTERM', () => process.exit(0));
+setInterval(() => {}, 1000);
+`,
+      async () => {
+        const result = await testAgentConnection({ agentId: 'zcode' });
+        expect(result).toMatchObject({
+          ok: false,
+          kind: 'agent_spawn_failed',
+          agentName: 'ZCode',
+        });
+        expect(result.detail).toMatch(/stdin failed|EPIPE|closed|exited before responding/i);
+      },
+      ),
+      { sandboxHome: true },
+    );
+  });
+
   it('keeps ZCode connection tests pending after text until a terminal success arrives', async () => {
     await withFakeZcodeSavedConfig(async () =>
       withFakeZcode(
