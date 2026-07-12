@@ -60,6 +60,8 @@ export type AgentDiagnosticReason =
   | 'configured-bin-invalid'
   /** A saved app bundle path points at a missing/invalid application bundle. */
   | 'configured-app-path-invalid'
+  /** A saved local config file is missing, unreadable, or lacks required credentials. */
+  | 'saved-config-invalid'
   /** Installed and invocable, but the CLI is not authenticated. */
   | 'auth-missing'
   /** Installed, but auth status could not be verified. */

@@ -215,7 +215,23 @@ describe('listZcodeSavedModels', () => {
     ]);
   });
 
-  it('returns an empty list when saved config is unavailable', () => {
-    expect(listZcodeSavedModels({ configPath: '/missing/zcode/config.json' })).toEqual([]);
+  it('throws when saved config is unavailable', () => {
+    expect(() => listZcodeSavedModels({ configPath: '/missing/zcode/config.json' })).toThrow(
+      'Failed to read ZCode saved config',
+    );
+  });
+
+  it('throws when the saved provider has no API key', () => {
+    const configPath = writeConfig({
+      provider: {
+        [DEFAULT_ZCODE_PROVIDER_ID]: {
+          models: { 'GLM-5.2': {} },
+        },
+      },
+    });
+
+    expect(() => listZcodeSavedModels({ configPath })).toThrow(
+      'does not have a saved API key',
+    );
   });
 });

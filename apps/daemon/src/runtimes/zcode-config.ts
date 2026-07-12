@@ -191,23 +191,24 @@ export function resolveZcodeSavedProvider(
 export function listZcodeSavedModels(
   options: ResolveZcodeSavedProviderOptions = {},
 ): ZcodeSavedModelOption[] {
+  const selection = resolveZcodeSavedProvider(options);
   const configPath = zcodeConfigPath(options);
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(configPath, 'utf8'));
-  } catch {
-    return [];
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to read ZCode saved config at ${configPath}: ${message}`);
   }
 
-  if (!isRecord(parsed) || !isRecord(parsed.provider)) return [];
-  let providerId: string;
-  try {
-    providerId = selectProviderId(parsed.provider, stringValue(options.providerId));
-  } catch {
-    return [];
+  if (!isRecord(parsed) || !isRecord(parsed.provider)) {
+    throw new Error(`ZCode saved config at ${configPath} does not contain a provider map`);
   }
+  const providerId = selection.provider.providerId;
   const savedProvider = parsed.provider[providerId];
-  if (!isRecord(savedProvider)) return [];
+  if (!isRecord(savedProvider)) {
+    throw new Error(`ZCode provider "${providerId}" was not found in saved config`);
+  }
 
   const wireNameById = cachedModelNameById(options, providerId);
   const seen = new Set<string>();

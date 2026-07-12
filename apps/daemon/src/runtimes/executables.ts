@@ -218,16 +218,22 @@ function zcodeBundleExecutable(options: AgentExecutableResolutionOptions = {}): 
   if (hasExplicitZcodeAppPath(options)) {
     return zcodeExecutableFromAppPath(options.zcodeAppPath);
   }
-  const home = process.env.OD_AGENT_HOME?.trim() || homedir();
-  const appCandidates = [
-    path.join(home, 'Applications', 'ZCode.app', 'Contents', 'Resources', 'glm', 'zcode.cjs'),
-    '/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs',
-  ];
-  for (const candidate of appCandidates) {
+  for (const candidate of zcodeAppBundleCandidates()) {
     const executable = executableFilePath(candidate);
     if (executable) return executable;
   }
   return null;
+}
+
+export function zcodeAppBundleCandidates(): string[] {
+  if (process.platform !== 'darwin') return [];
+  const { home, hasOverride } = resolveDetectionHome();
+  const bundleSuffix = ['ZCode.app', 'Contents', 'Resources', 'glm', 'zcode.cjs'];
+  const candidates = [path.join(home, 'Applications', ...bundleSuffix)];
+  if (!hasOverride) {
+    candidates.unshift(path.join('/Applications', ...bundleSuffix));
+  }
+  return candidates;
 }
 
 export function resolveAmrOpenCodeExecutable(

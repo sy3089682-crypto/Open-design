@@ -16,6 +16,7 @@ import {
   buildAuthDiagnostic,
   buildExecutableDiagnostic,
   buildNotInvocableDiagnostic,
+  buildZcodeSavedConfigDiagnostic,
   buildZcodeAppPathDiagnostic,
   type NotInvocableCause,
 } from './diagnostics.js';
@@ -31,6 +32,7 @@ import type {
 type FetchedRuntimeModels = {
   models: RuntimeModelOption[];
   source: RuntimeModelSource;
+  error?: unknown;
 };
 
 function configuredEnvForAgent(
@@ -68,8 +70,8 @@ async function fetchModels(
         return { models: def.fallbackModels, source: 'fallback' };
       }
       return { models: parsed, source: 'live' };
-    } catch {
-      return { models: def.fallbackModels, source: 'fallback' };
+    } catch (error) {
+      return { models: def.fallbackModels, source: 'fallback', error };
     }
   }
   if (!def.listModels) {
@@ -252,6 +254,11 @@ async function probe(
     probeAgentAuthStatus(def, launch.launchPath, probeEnv),
   ]);
   const surfacedModelResult = withRememberedAmrModels(def, probeEnv, modelResult);
+  if (def.id === 'zcode' && surfacedModelResult.error) {
+    return unavailableAgent(def, [
+      buildZcodeSavedConfigDiagnostic(surfacedModelResult.error),
+    ]);
+  }
   if (caps) {
     agentCapabilities.set(def.id, caps);
   }
