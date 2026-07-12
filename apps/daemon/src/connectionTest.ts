@@ -2446,6 +2446,56 @@ async function testAgentConnectionInternal(
             zcodeTurnCleanups.push(turn.unsubscribe);
           }, rejectOnce);
         });
+        const zcodeChildExit = childExit.then((exit) => ({
+          kind: 'childExit' as const,
+          exit,
+        }));
+        const resultFromZcodeChildExit = (winner: AgentChildExit): ConnectionTestResponse => {
+          const latencyMs = Date.now() - start;
+          if (winner.kind === 'spawnError') {
+            const detail = redactSecrets(winner.error.message);
+            const errnoCode = (winner.error as NodeJS.ErrnoException).code;
+            const isMissing = errnoCode === 'ENOENT';
+            return {
+              ok: false,
+              kind: isMissing ? 'agent_not_installed' : 'agent_spawn_failed',
+              latencyMs,
+              model,
+              agentName: def.name,
+              detail,
+              diagnostics: buildDiagnostics({
+                phase: isMissing ? 'binary_resolution' : 'spawn',
+              }),
+            };
+          }
+
+          const stderrTail = sink.getStderrTail().trim();
+          const rawStdoutTail = sink.getRawStdoutTail().trim();
+          const detail = redactSecrets(
+            [
+              'ZCode app-server exited before model availability check completed',
+              winner.code != null ? `exit ${winner.code}` : null,
+              winner.signal ? `signal ${winner.signal}` : null,
+              stderrTail ? `stderr: ${stderrTail.slice(-200)}` : null,
+              rawStdoutTail ? `stdout: ${rawStdoutTail.slice(-200)}` : null,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          );
+          return {
+            ok: false,
+            kind: 'agent_spawn_failed',
+            latencyMs,
+            model,
+            agentName: def.name,
+            detail,
+            diagnostics: buildDiagnostics({
+              phase: 'connection_smoke_test',
+              exitCode: winner.code,
+              signal: winner.signal,
+            }),
+          };
+        };
 
         const winner = await Promise.race([
           modelAvailability.then((sampleText) => ({
@@ -2453,10 +2503,14 @@ async function testAgentConnectionInternal(
             sampleText,
           })),
           cancellationPromise,
+          zcodeChildExit,
         ]);
 
         if (winner.kind === 'timeout' || winner.kind === 'aborted') {
           return resultFromCancellation(winner.kind);
+        }
+        if (winner.kind === 'childExit') {
+          return resultFromZcodeChildExit(winner.exit);
         }
 
         return resultFromAgentText(winner.sampleText);

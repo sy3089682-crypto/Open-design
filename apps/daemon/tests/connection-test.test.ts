@@ -2838,7 +2838,86 @@ setInterval(() => {}, 1000);
           kind: 'agent_spawn_failed',
           agentName: 'ZCode',
         });
-        expect(result.detail).toMatch(/stdin failed|EPIPE|closed|exited before responding/i);
+        expect(result.detail).toMatch(
+          /stdin failed|EPIPE|closed|exited before responding|exited before model availability check completed/i,
+        );
+      },
+      ),
+      { sandboxHome: true },
+    );
+  });
+
+  it('reports a failed ZCode connection test when app-server exits after accepting the prompt', async () => {
+    await withFakeZcodeSavedConfig(async () =>
+      withFakeZcode(
+        `
+if (process.argv[2] === '--version') {
+  console.log('zcode 0.14.9');
+  process.exit(0);
+}
+if (process.argv[2] !== 'app-server') {
+  console.error('unexpected args: ' + process.argv.slice(2).join(' '));
+  process.exit(1);
+}
+
+function send(frame) {
+  process.stdout.write(JSON.stringify(frame) + '\\n');
+}
+function respond(id, result) {
+  send({ id, result });
+}
+
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  input += chunk;
+  const lines = input.split('\\n');
+  input = lines.pop() || '';
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const request = JSON.parse(trimmed);
+    switch (request.method) {
+      case 'workspace/upsertModelProvider':
+      case 'workspace/setDefaultModel':
+        respond(request.id, { ok: true });
+        break;
+      case 'session/create':
+        respond(request.id, { session: { sessionId: 'sess-exits-after-send' } });
+        break;
+      case 'session/subscribe':
+        respond(request.id, {
+          eventSeq: 0,
+          events: [],
+          sessionId: request.params.sessionId,
+        });
+        break;
+      case 'session/send':
+        respond(request.id, {
+          accepted: true,
+          sessionId: request.params.sessionId,
+          stateRevision: 1,
+        });
+        console.error('zcode died after session/send');
+        setImmediate(() => process.exit(7));
+        break;
+      default:
+        send({ id: request.id, error: { message: 'unexpected method ' + request.method } });
+    }
+  }
+});
+process.on('SIGTERM', () => process.exit(0));
+setInterval(() => {}, 1000);
+`,
+      async () => {
+        const result = await testAgentConnection({ agentId: 'zcode' });
+        expect(result).toMatchObject({
+          ok: false,
+          kind: 'agent_spawn_failed',
+          agentName: 'ZCode',
+        });
+        expect(result.detail).toMatch(/exited before model availability check completed/i);
+        expect(result.detail).toMatch(/exit 7|zcode died after session\/send/i);
       },
       ),
       { sandboxHome: true },
@@ -4194,7 +4273,7 @@ process.stdin.on('end', () => {
     }
   });
 
-  it('launches Kimi connection tests without the legacy acp positional arg', async () => {
+  it('launches Kimi connection tests through ACP so prompts and MCP stay off argv', async () => {
     const markerDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'od-kimi-argv-'));
     const argvFile = path.join(markerDir, 'argv.json');
     try {
@@ -4203,21 +4282,61 @@ process.stdin.on('end', () => {
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(args));
-if (args.includes('acp')) {
-  console.error('error: too many arguments. Expected 0 arguments but got 1.');
+if (args[0] === '--version') {
+  console.log('kimi 0.6.0');
+  process.exit(0);
+}
+if (JSON.stringify(args) !== JSON.stringify(['acp'])) {
+  console.error('unexpected args: ' + JSON.stringify(args));
   process.exit(1);
 }
-const promptIndex = args.indexOf('-p');
-if (promptIndex === -1 || args[promptIndex + 1] !== 'Reply with only: ok') {
-  console.error('missing connection-test prompt');
-  process.exit(1);
+
+function send(frame) {
+  process.stdout.write(JSON.stringify(frame) + '\\n');
 }
-const outputFormatIndex = args.indexOf('--output-format');
-if (outputFormatIndex === -1 || args[outputFormatIndex + 1] !== 'stream-json') {
-  console.error('missing --output-format stream-json');
-  process.exit(1);
-}
-console.log(JSON.stringify({ role: 'assistant', content: 'ok' }));
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  input += chunk;
+  const lines = input.split('\\n');
+  input = lines.pop() || '';
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const request = JSON.parse(trimmed);
+    switch (request.method) {
+      case 'initialize':
+        send({ id: request.id, result: {} });
+        break;
+      case 'session/new':
+        send({ id: request.id, result: { sessionId: 'kimi-session-1' } });
+        break;
+      case 'session/set_model':
+        send({ id: request.id, result: { model: request.params.modelId } });
+        break;
+      case 'session/prompt':
+        send({
+          method: 'session/update',
+          params: {
+            update: {
+              sessionUpdate: 'agent_message_chunk',
+              content: 'ok',
+            },
+          },
+        });
+        send({
+          id: request.id,
+          result: { usage: { inputTokens: 1, outputTokens: 1 } },
+        });
+        break;
+      default:
+        send({ id: request.id, error: { message: 'unexpected method ' + request.method } });
+    }
+  }
+});
+process.stdin.on('end', () => process.exit(0));
+process.on('SIGTERM', () => process.exit(0));
+setInterval(() => {}, 1000);
 `,
         async () => {
           const res = await realFetch(`${baseUrl}/api/test/connection`, {
@@ -4239,14 +4358,7 @@ console.log(JSON.stringify({ role: 'assistant', content: 'ok' }));
           });
 
           await expect(fsp.readFile(argvFile, 'utf8')).resolves.toBe(
-            JSON.stringify([
-              '-p',
-              'Reply with only: ok',
-              '--output-format',
-              'stream-json',
-              '--model',
-              'moonshot-v1-32k',
-            ]),
+            JSON.stringify(['acp']),
           );
         },
       );
