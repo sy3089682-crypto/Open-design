@@ -4993,14 +4993,7 @@ export function SettingsDialog({
                               {diagnostics.map((diagnostic, i) => (
                                 <AgentDiagnosticRow
                                   key={`${diagnostic.reason}-${i}`}
-                                  diagnostic={
-                                    hasZcodeAppPicker
-                                      ? {
-                                          ...diagnostic,
-                                          message: t('settings.zcodeAppPathHint'),
-                                        }
-                                      : diagnostic
-                                  }
+                                  diagnostic={diagnostic}
                                   handlers={diagnosticHandlers}
                                   extraActions={
                                     hasZcodeAppPicker

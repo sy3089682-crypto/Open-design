@@ -2725,6 +2725,7 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: /Local CLI.*1 installed/i }));
     fireEvent.click(screen.getByText('Available to install (1)'));
+    expect(screen.getByText(en['settings.zcodeAppPathHint'])).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Choose ZCode.app' }));
 
     expect(screen.queryByRole('button', { name: 'Configure path' })).toBeNull();
@@ -2747,7 +2748,8 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
     );
   });
 
-  it('shows ZCode links in the header and app picker beside diagnostic actions', () => {
+  it('preserves daemon-authored ZCode diagnostics while showing the app picker action', () => {
+    const diagnosticMessage = 'Configured ZCode.app path no longer exists.';
     const unavailableZcode: AgentInfo = {
       id: 'zcode',
       name: 'ZCode',
@@ -2759,9 +2761,9 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
       docsUrl: 'https://zcode.z.ai/cn/docs/welcome',
       diagnostics: [
         {
-          reason: 'not-on-path',
+          reason: 'configured-app-path-invalid',
           severity: 'error',
-          message: 'ZCode (`zcode`) was not found on your PATH.',
+          message: diagnosticMessage,
           fixActions: [{ kind: 'openInstall' }, { kind: 'rescan' }],
         },
       ],
@@ -2784,13 +2786,13 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
       'https://zcode.z.ai/cn/docs/welcome',
     );
 
-    const diagnosticRow = zcodeCard.querySelector('[data-reason="not-on-path"]');
+    const diagnosticRow = zcodeCard.querySelector('[data-reason="configured-app-path-invalid"]');
     expect(diagnosticRow).not.toBeNull();
     const picker = within(diagnosticRow as HTMLElement).getByRole('button', {
       name: 'Choose ZCode.app',
     });
     expect(picker.closest('.agent-card-unavailable-row')).toBeNull();
-    expect(picker.closest('[data-reason="not-on-path"]')).not.toBeNull();
+    expect(picker.closest('[data-reason="configured-app-path-invalid"]')).not.toBeNull();
     expect(within(diagnosticRow as HTMLElement).getByRole('button', { name: 'Install' }))
       .toBeTruthy();
     expect(
@@ -2798,9 +2800,8 @@ describe('SettingsDialog execution settings Local CLI interactions', () => {
         name: en['settings.rescan'],
       }),
     ).toBeTruthy();
-    expect(within(zcodeCard).queryByText('ZCode (`zcode`) was not found on your PATH.'))
-      .toBeNull();
-    expect(within(zcodeCard).getByText(en['settings.zcodeAppPathHint'])).toBeTruthy();
+    expect(within(zcodeCard).getByText(diagnosticMessage)).toBeTruthy();
+    expect(within(zcodeCard).queryByText(en['settings.zcodeAppPathHint'])).toBeNull();
   });
 
   it('keeps the previous Local CLI selection when the chosen ZCode.app rescan fails', async () => {
