@@ -40,7 +40,6 @@ import {
   createProject,
   duplicatePluginAsProject,
   listPlugins,
-  listPluginsFresh,
   patchProject,
   renderPluginBriefTemplate,
   resolvePluginQueryFallback,
@@ -252,7 +251,6 @@ interface Props {
   }) => boolean | void | Promise<boolean | void>;
   onRecommendationDismiss?: () => void;
   executionSwitcher?: ReactNode;
-  artifactUpgradeSlot?: ReactNode;
 }
 
 const EMPTY_DESIGN_SYSTEMS: DesignSystemSummary[] = [];
@@ -326,7 +324,6 @@ export function HomeView({
   onRecommendationStart,
   onRecommendationDismiss,
   executionSwitcher,
-  artifactUpgradeSlot,
 }: Props) {
   const { locale, t } = useI18n();
   const analytics = useAnalytics();
@@ -338,12 +335,6 @@ export function HomeView({
     homePageViewFiredRef.current = true;
     trackPageView(analytics.track, { page_name: 'home' });
   }, [analytics.track]);
-  // Start empty + loading (cheap first render — seeding the full list here made
-  // the mount do all plugin-dependent render work on the click's critical path,
-  // a visible freeze). The effect below uses the cache-aware loader, which on a
-  // warm cache resolves on a microtask, so `pluginsLoading` clears within a
-  // frame without the heavy `/api/plugins` re-fetch that greyed the rail for
-  // 1-2s on every Home remount.
   const [plugins, setPlugins] = useState<InstalledPluginRecord[]>([]);
   const [pluginsLoading, setPluginsLoading] = useState(true);
   const [pendingApplyId, setPendingApplyId] = useState<string | null>(null);
@@ -525,21 +516,18 @@ export function HomeView({
   }, []);
   useEffect(() => {
     let cancelled = false;
-    // On mount use the cache-aware loader (skips the network when warm); an
-    // explicit plugins-changed event forces a fresh fetch.
-    const load = (force = false) => {
-      void (force ? listPlugins() : listPluginsFresh()).then((rows) => {
+    const load = () => {
+      void listPlugins().then((rows) => {
         if (cancelled) return;
         setPlugins(rows);
         setPluginsLoading(false);
       });
     };
     load();
-    const onChanged = () => load(true);
-    window.addEventListener('open-design:plugins-changed', onChanged);
+    window.addEventListener('open-design:plugins-changed', load);
     return () => {
       cancelled = true;
-      window.removeEventListener('open-design:plugins-changed', onChanged);
+      window.removeEventListener('open-design:plugins-changed', load);
     };
   }, []);
 
@@ -1196,20 +1184,6 @@ export function HomeView({
 
   function useExamplePlugin(record: InstalledPluginRecord, chipId: string, promptText: string) {
     setError(null);
-    // P0 ui_click area=chat_composer element=example_prompt: the user picked a
-    // plugin-preset example card below the rail. `chip_id` is the active task
-    // type, `plugin_id` the preset so example usage breaks down per plugin. (The
-    // Website-clone rail uses plain text prompt cards instead — those fire the
-    // same event from HomeHero's usePromptExample.) Raw seed text is never sent
-    // (free-text / PII rule).
-    trackHomeChatComposerClick(analytics.track, {
-      page_name: 'home',
-      area: 'chat_composer',
-      element: 'example_prompt',
-      chip_id: chipId,
-      plugin_id: record.sourceMarketplaceEntryName ?? record.id,
-      plugin_type: record.marketplaceTrust ?? 'official',
-    });
     // Picking a preset card *binds* the plugin (not just a textarea fill):
     // active switches to this exact preset so submit resolves its snapshot and
     // injects the plugin's SKILL.md + example.html as generation context — the
@@ -1233,21 +1207,6 @@ export function HomeView({
 
   async function duplicateExamplePlugin(record: InstalledPluginRecord) {
     setError(null);
-    // P0 ui_click area=chat_composer element=example_open_project: the one-click
-    // "Remix" on an example card — creates and enters a project seeded from the
-    // example (for site-clone cards it drops the pre-built clone straight in as
-    // index.html) instead of only seeding the composer. Same chip_id/plugin_id
-    // attribution as `example_prompt`; `chip_id` from the active task type since
-    // preset cards only render under an active chip. The created project's own
-    // `project_kind` (web_clone) still rides project_create_result separately.
-    trackHomeChatComposerClick(analytics.track, {
-      page_name: 'home',
-      area: 'chat_composer',
-      element: 'example_open_project',
-      chip_id: active?.chipId ?? undefined,
-      plugin_id: record.sourceMarketplaceEntryName ?? record.id,
-      plugin_type: record.marketplaceTrust ?? 'official',
-    });
     setPendingDuplicatePluginId(record.id);
     try {
       const result = await duplicatePluginAsProject(record.id, {
@@ -1729,19 +1688,10 @@ export function HomeView({
         // for that. Migrate-group chips (From Figma, etc.) still carry
         // a meaningful prompt the user wants dropped in, so they keep
         // the historical behavior.
-        //
-        // Website clone is the one create chip that seeds the composer: the
-        // scenario is meaningless without a target URL, so an empty composer
-        // gets the localized "clone this site: <url>" scaffold instead of
-        // staying blank. A non-empty draft is the user's — leave it alone.
-        const promptSeed =
-          chip.id === 'web-clone' && prompt.trim().length === 0
-            ? t('homeHero.chip.webClonePromptSeed')
-            : null;
         if (chip.group === 'create') {
-          void usePlugin(record, promptSeed ?? undefined, {
+          void usePlugin(record, undefined, {
             ...pluginOptions,
-            suppressPromptUpdate: promptSeed === null,
+            suppressPromptUpdate: true,
             deferApply: true,
           });
         } else {
@@ -2104,7 +2054,7 @@ export function HomeView({
         pluginInputTemplate={active?.queryTemplate ?? null}
         onPluginInputValuesChange={updateActiveInputs}
         inlineEditableInputNames={active?.editableInputNames ?? []}
-        footerInputNames={footerInputNamesForChip(active?.chipId ?? null)}
+        footerInputNames={scenarioPluginFooterInputNames(active, footerInputNamesForChip(active?.chipId ?? null))}
         designSystems={designSystemPickerSystems}
         selectedDesignSystemId={designSystemId}
         onDesignSystemChange={handleDesignSystemChange}
@@ -2189,7 +2139,7 @@ export function HomeView({
                 onOpenNewProject?.('template');
               }}
             />
-          ) : artifactUpgradeSlot
+          ) : undefined
         }
       />
 
@@ -2238,7 +2188,7 @@ export function HomeView({
           onDuplicate={(record) => void duplicateExamplePlugin(record)}
           onOpenDetails={handleCommunityOpenDetails}
           onBrowseRegistry={onBrowseRegistry}
-          preferDefaultFacet
+          preferDefaultFacet={false}
           cardLayout="gallery"
         />
       </HomeTemplatesReveal>
@@ -2505,6 +2455,45 @@ function footerInputNamesForChip(_chipId: string | null): string[] {
   // other setting is surfaced inline: the agent asks for fidelity / ratio /
   // duration / model / audio kind via the first-turn question-form flow.
   return [];
+}
+
+/**
+ * For scenario-type plugins that declare required text/string input fields
+ * (e.g. od-web-effect-extractor's `url`), surface those fields in the
+ * composer footer so the user can fill them before sending. Without visible
+ * inputs the send button stays permanently disabled and the user has no
+ * indication of what to fill in.
+ *
+ * Only applies to fields that:
+ *   - are `required: true`
+ *   - have no default value
+ *   - are not already handled by the standard artifact footer (fidelity, model, …)
+ *   - have type 'string', 'number', or no explicit type (string fallback)
+ *   - are not `select` fields (those already work via FooterSelectOption)
+ */
+function scenarioPluginFooterInputNames(
+  active: ActivePlugin | null,
+  chipFooterNames: string[],
+): string[] {
+  if (!active) return chipFooterNames;
+  const scenarioExtraNames = active.inputFields
+    .filter((field) => {
+      if (!field.required) return false;
+      if (field.default !== undefined && field.default !== null && field.default !== '') return false;
+      if (ARTIFACT_FOOTER_FIELD_NAMES.has(field.name)) return false;
+      // `select` fields with options are handled already; skip to avoid duplicates.
+      const type = (field as { type?: unknown }).type;
+      if (type === 'select') return false;
+      // Only text-like fields — string, number, or unspecified.
+      if (type !== undefined && type !== 'string' && type !== 'number') return false;
+      return true;
+    })
+    .map((field) => field.name);
+  if (scenarioExtraNames.length === 0) return chipFooterNames;
+  // Deduplicate: chip names first, then scenario extras.
+  const seen = new Set(chipFooterNames);
+  const extras = scenarioExtraNames.filter((name) => !seen.has(name));
+  return [...chipFooterNames, ...extras];
 }
 
 function homeCreateProjectMetadata(
