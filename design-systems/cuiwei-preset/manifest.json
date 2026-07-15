@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "od-design-system-project/v1",
+  "id": "cuiwei-preset",
+  "name": "Cuiwei Preset · Modern Chinese Editorial",
+  "category": "Presentation & Editorial",
+  "description": "面向 PPT / 单页 / 网页三合一的中性偏东方编辑风设计系统。",
+  "source": {
+    "type": "bundled",
+    "origin": "Cuiwei modern Chinese editorial preset"
+  },
+  "files": {
+    "design": "DESIGN.md",
+    "tokens": "tokens.css",
+    "components": "components.html"
+  },
+  "importMode": "normalized"
+}

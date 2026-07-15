@@ -158,15 +158,6 @@ function isExactOrigin(value: string, origin: string): boolean {
   }
 }
 
-function isRealOpenAIHost(baseUrl: string): boolean {
-  if (!baseUrl) return true;
-  try {
-    return new URL(baseUrl).hostname === 'api.openai.com';
-  } catch {
-    return true;
-  }
-}
-
 function buildProviderEntry(
   protocol: ByokChatProviderConfig['protocol'],
   baseUrl: string,
@@ -215,11 +206,18 @@ function buildProviderEntry(
           ...apiKeyOption,
         },
       };
-    case 'openai':
-      // Real OpenAI speaks the Responses API via @ai-sdk/openai. Every other
-      // host under the "openai" protocol (DeepSeek, vLLM, etc.) only serves
-      // /chat/completions, so route it through @ai-sdk/openai-compatible.
-      if (isRealOpenAIHost(baseUrl)) {
+    case 'openai': {
+      // When the base URL points to a non-OpenAI endpoint (e.g. MoonShot,
+      // Groq, DeepSeek, or any other OpenAI-compatible provider), use
+      // @ai-sdk/openai-compatible which calls /v1/chat/completions.
+      // The native @ai-sdk/openai package defaults to the Responses API
+      // (/v1/responses) which only OpenAI itself supports; non-OpenAI
+      // providers return 404 for that path.
+      const isNativeOpenAI =
+        !baseUrl ||
+        baseUrl === 'https://api.openai.com' ||
+        baseUrl === 'https://api.openai.com/v1';
+      if (isNativeOpenAI) {
         return {
           npm: '@ai-sdk/openai',
           options: {
@@ -235,6 +233,7 @@ function buildProviderEntry(
           ...apiKeyOption,
         },
       };
+    }
     case 'senseaudio':
     case 'aihubmix':
       return {

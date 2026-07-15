@@ -18,13 +18,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import net from 'node:net';
 import { executionProfileFromStreamFormat, PLUGIN_SHARE_ACTION_PLUGIN_IDS } from '@open-design/contracts';
-import { isTodoWriteToolName, stopReasonIsTruncation, todoItemsFromTodoWriteInput } from '@open-design/contracts';
 import {
   composeSystemPrompt,
-  detectDeckIntentSignal,
-  detectMediaIntentSignal,
-  detectPlatformIntentSignal,
-  renderConnectedExternalMcpDirective,
   resolveExclusiveSurface,
 } from './prompts/system.js';
 import { emittedRenderableQuestionForm } from './question-form-detect.js';
@@ -72,7 +67,7 @@ import {
   collectBrowserUseDiscoveryFacts,
   isBrowserUseRequested,
   renderBrowserUseUnavailablePrompt,
-} from './browser/index.js';
+} from './browser-use-diagnostics.js';
 import {
   UPLOAD_DIR,
   composeLiveInstructionPrompt,
@@ -111,19 +106,12 @@ import {
 import {
   daemonAgentPayloadToPersistedAgentEvent,
   persistRunEventToAssistantMessage,
-  persistRunFailureClassification,
   pinAssistantMessageOnRunCreate,
 } from './runtimes/chat-run-messages.js';
 import {
-  createRunSideEffectLedger,
-  foldEventIntoRunSideEffectLedger,
   resolveRunProjectKindForAnalytics,
   retryFinalResultForRunStatus,
-  runArtifactCountForRun,
-  runDesignSystemCreatedForRun,
-  runPreviewModuleCountForRun,
   runRetryEventsForAnalytics,
-  runSideEffectsForRun,
   scanRunEventsForFinishedProps,
   scanRunEventsForRetrySideEffects,
 } from './runtimes/run-lifecycle-analytics.js';
@@ -193,7 +181,6 @@ import {
   getRememberedLiveModels,
   preferFreshLiveModels,
   rememberLiveModels,
-  resolveDefaultModelFromOptions,
   resolveModelForAgent,
 } from './runtimes/models.js';
 import { loadMmdRouteLaunchEnv } from './runtimes/mmd-routes.js';
@@ -217,7 +204,7 @@ import {
   fetchVelaPresetModels,
   fetchVelaRemoteModelsWithRetry,
 } from './runtimes/defs/amr.js';
-import { migrateLegacyDataDirSync } from './migration/index.js';
+import { migrateLegacyDataDirSync } from './legacy-data-migrator.js';
 import {
   consumedImportNonces,
   getDesktopAuthSecret,
@@ -403,14 +390,14 @@ import {
   validateBaseUrlResolved,
 } from './connectionTest.js';
 import { listProviderModels } from './integrations/provider-models.js';
-import { importClaudeDesignZip } from './design/index.js';
+import { importClaudeDesignZip } from './claude-design-import.js';
 import {
   defaultBaseUrlForFinalizeProtocol,
   finalizeDesignPackage,
   FinalizePackageLockedError,
   FinalizeUpstreamError,
   isFinalizeProviderProtocol,
-} from './design/index.js';
+} from './finalize-design.js';
 import { buildDocumentPreview } from './document-preview.js';
 import { lintArtifact, renderFindingsForAgent } from './lint-artifact.js';
 import { loadCraftSections } from './craft.js';
@@ -419,7 +406,7 @@ import { buildDesktopArtifactExportInput, buildDesktopPdfExportInput } from './p
 import { generateMedia } from './media/index.js';
 import { listElevenLabsVoiceOptions } from './integrations/elevenlabs-voices.js';
 import { searchResearch, ResearchError } from './research/index.js';
-import { openBrowser } from './browser/index.js';
+import { openBrowser } from './browser-open.js';
 import {
   AUDIO_DURATIONS_SEC,
   AUDIO_MODELS_BY_KIND,
@@ -561,11 +548,6 @@ import {
   resolveAgentResumeContext,
 } from './agent-session-resume.js';
 import {
-  initialNativeSessionRecoveryMetadata,
-  markNativeSessionAutoReseeded,
-  markNativeSessionCaptured,
-} from './native-session-recovery.js';
-import {
   createLiveArtifact,
   deleteLiveArtifact,
   ensureLiveArtifactPreview,
@@ -585,7 +567,6 @@ import {
 import { registerConnectorRoutes } from './connectors/routes.js';
 import { registerActiveContextRoutes } from './routes/active-context.js';
 import { registerAutomationRoutes } from './routes/automation.js';
-import { registerAttributionRoutes } from './routes/attribution.js';
 import { registerDaemonRoutes } from './routes/daemon.js';
 import { registerGenuiRoutes } from './routes/genui.js';
 import { registerDesignSystemRoutes } from './routes/design-systems.js';
@@ -603,7 +584,7 @@ import { registerProjectRoutes, registerProjectArtifactRoutes, registerProjectFi
 import { registerVelaRoutes } from './routes/vela.js';
 import { registerFinalizeRoutes, registerImportRoutes, registerProjectExportRoutes } from './import-export-routes.js';
 import { registerHandoffRoutes } from './routes/handoff.js';
-import { EmptyTranscriptError, synthesizeHandoffPrompt } from './design/index.js';
+import { EmptyTranscriptError, synthesizeHandoffPrompt } from './handoff-design.js';
 import { TranscriptExportLockedError } from './transcript-export.js';
 import { registerChatRoutes } from './routes/chat.js';
 import { registerRunRoutes } from './routes/runs.js';
@@ -611,7 +592,6 @@ import { registerTerminalRoutes } from './routes/terminal.js';
 import { createTerminalService } from './terminals.js';
 import { registerSocialShareRoutes } from './routes/social-share.js';
 import { registerOpenDesignPublicMetadataRoutes } from './routes/open-design-public-metadata.js';
-import { registerWhatsNewRoutes } from './routes/whats-new.js';
 import { registerMemoryRoutes } from './routes/memory.js';
 import { registerTelemetryRoutes } from './routes/telemetry.js';
 import {
@@ -670,7 +650,6 @@ import {
 import { listLibraryTokenOrigins } from './library-store.js';
 import { apiTokenFromEnv, isApiAuthDisabled, isApiTokenMiddlewareEnabled } from './api-token-auth.js';
 import { createOpenDesignPublicMetadataService } from './services/open-design-public-metadata.js';
-import { createWhatsNewService } from './services/whats-new.js';
 import { execCommandViaLoginShell } from './services/login-shell.js';
 import {
   OFFICIAL_MARKETPLACE_ID,
@@ -1165,38 +1144,6 @@ export function createAgentRuntimeToolPrompt(
   ].join('\n');
 }
 
-export function createOpenDesignToolEnv({
-  daemonUrl,
-  projectDir,
-  projectId,
-}: {
-  daemonUrl: string;
-  projectDir?: string | null;
-  projectId?: string | null;
-}): NodeJS.ProcessEnv {
-  return {
-    OD_BIN,
-    OD_DATA_DIR: RUNTIME_DATA_DIR,
-    OD_NODE_BIN,
-    OD_DAEMON_URL: daemonUrl,
-    ...(typeof projectId === 'string' && projectId && projectDir
-      ? {
-          OD_PROJECT_ID: projectId,
-          OD_PROJECT_DIR: projectDir,
-        }
-      : {}),
-  };
-}
-
-export function createDaemonDataDirConfiguredAgentEnv(
-  configuredAgentEnv: Record<string, string> = {},
-): Record<string, string> {
-  return {
-    ...configuredAgentEnv,
-    OD_DATA_DIR: RUNTIME_DATA_DIR,
-  };
-}
-
 export function normalizeProjectDisplayStatus(status) {
   return status === 'starting' || status === 'queued' ? 'running' : status;
 }
@@ -1220,27 +1167,6 @@ export function composeProjectDisplayStatus(
 
 const TERMINAL_RUN_STATUSES = new Set(['succeeded', 'failed', 'canceled']);
 const LANGFUSE_TERMINAL_FALLBACK_DELAY_MS = 15_000;
-
-// Fold per-run work-completeness signals off the agent event stream (#1247 /
-// #1060). Invoked for EVERY agent event via the single emitAgentEvent choke
-// point, so it covers every runtime (Claude stream, qoder, pi-rpc, ACP, …), not
-// just Claude:
-//   - the most recent TodoWrite snapshot's `todos` become run.lastTodoSnapshot,
-//     so finish() can judge whether declared work was left unfinished;
-//   - a turn-terminal event cut off by max_tokens sets run.truncatedMidTurn, so
-//     a truncated generation is flagged incomplete regardless of its todos.
-// Never keys off a mid-turn `tool_use` pause — only turn_end / usage terminals.
-function captureRunWorkCompletenessSignals(run, ev) {
-  if (!run || !ev || typeof ev !== 'object') return;
-  if (ev.type === 'tool_use' && isTodoWriteToolName(ev.name)) {
-    const todos = todoItemsFromTodoWriteInput(ev.input);
-    if (Array.isArray(todos)) run.lastTodoSnapshot = todos;
-    return;
-  }
-  if ((ev.type === 'turn_end' || ev.type === 'usage') && stopReasonIsTruncation(ev.stopReason)) {
-    run.truncatedMidTurn = true;
-  }
-}
 
 function fileNameFromToolInputPath(value) {
   if (typeof value !== 'string') return null;
@@ -2476,14 +2402,6 @@ export async function startServer({
       createSseResponse,
       createSseErrorPayload,
       runsLogDir: path.join(RUNTIME_DATA_DIR, 'runs'),
-      // Fold committed side effects into a truncation-proof per-run ledger as
-      // each event is emitted, so the finalization verdict (retry safety gate,
-      // artifact_count, close-status artifactProducedThisRun) does not depend on
-      // early tool_use/artifact events surviving the run.events ring buffer.
-      onEventEmitted: (run, record) => {
-        if (!run.sideEffectLedger) run.sideEffectLedger = createRunSideEffectLedger();
-        foldEventIntoRunSideEffectLedger(run.sideEffectLedger, record);
-      },
     }),
     analytics: analyticsService,
     getAppVersion: () => telemetry.getCachedAppVersion()?.version ?? '0.0.0',
@@ -2573,13 +2491,6 @@ export async function startServer({
     isLocalSameOrigin,
     resolvedPortRef,
   };
-  const attributionService = registerAttributionRoutes(app, {
-    analytics: analyticsService,
-    appConfig: { readAppConfig },
-    http: httpDeps,
-    paths: { RUNTIME_DATA_DIR },
-    env: process.env,
-  });
   const pathDeps = {
     PROJECT_ROOT,
     PROJECTS_DIR,
@@ -2654,10 +2565,6 @@ export async function startServer({
   registerOpenDesignPublicMetadataRoutes(app, {
     http: httpDeps,
     openDesignPublicMetadata,
-  });
-
-  registerWhatsNewRoutes(app, {
-    whatsNew: createWhatsNewService(),
   });
 
   registerPluginEventRoutes(app, {
@@ -2804,15 +2711,7 @@ export async function startServer({
     listMediaTasksByProject,
     listElevenLabsVoiceOptions,
   };
-  const appConfigDeps = {
-    readAppConfig,
-    writeAppConfig,
-    onAppConfigWritten: () => {
-      void attributionService.processPending().catch((err: unknown) => {
-        console.warn('[attribution] pending claim failed', err);
-      });
-    },
-  };
+  const appConfigDeps = { readAppConfig, writeAppConfig };
   const orbitDeps = { orbitService };
   const nativeDialogDeps = { openBrowser, openNativeFolderDialog };
   const researchDeps = { searchResearch, ResearchError };
@@ -3463,15 +3362,7 @@ export async function startServer({
     },
     helpers: pluginRouteHelpers,
   });
-  registerProjectUploadRoutes(app, {
-    db,
-    http: httpDeps,
-    uploads: uploadDeps,
-    node: nodeDeps,
-    paths: { PROJECTS_DIR },
-    projectStore: projectStoreDeps,
-    projectFiles: projectFileDeps,
-  });
+  registerProjectUploadRoutes(app, { http: httpDeps, uploads: uploadDeps, node: nodeDeps });
 
   const composeDaemonSystemPrompt = async ({
     agentId,
@@ -3482,12 +3373,10 @@ export async function startServer({
     streamFormat,
     locale,
     sessionMode,
+    connectedExternalMcp,
     appliedPluginSnapshotId,
     mediaExecution,
     byokMediaDefaults,
-    freeformDeckSignal,
-    mediaHintSignal,
-    platformHintSignal,
   }) => {
     const project =
       typeof projectId === 'string' && projectId
@@ -3516,27 +3405,17 @@ export async function startServer({
     }
     const effectiveSkillId =
       typeof skillId === 'string' && skillId ? skillId : project?.skillId;
-    const metadata = project?.metadata;
-    // Website Clone runs reproduce someone else's site: the fidelity target
-    // is the original page. Treating a project/app design system as
-    // authoritative would overwrite the cloned site's palette/typography
-    // with the user's brand, and universal craft rules would "improve"
-    // visual decisions the clone must preserve verbatim — so both prompt
-    // blocks are skipped for these runs. Step 6 of the skill (replace with
-    // the user's own content) is where brand application belongs.
-    const isWebCloneRun = metadata?.intent === 'web-clone';
-    const designSystemSelection = isWebCloneRun
-      ? { id: null, source: 'none' }
-      : resolveEffectiveDesignSystemSelection({
-          requestDesignSystemId: designSystemId,
-          pluginDesignSystemId,
-          projectDesignSystemId: project?.designSystemId,
-          appDefaultDesignSystemId: appConfigForPrompt?.designSystemId,
-          // A project row with designSystemId=null can mean the user picked
-          // "No design system"; do not reapply the global default behind their back.
-          allowAppDefault: project === null,
-        });
+    const designSystemSelection = resolveEffectiveDesignSystemSelection({
+      requestDesignSystemId: designSystemId,
+      pluginDesignSystemId,
+      projectDesignSystemId: project?.designSystemId,
+      appDefaultDesignSystemId: appConfigForPrompt?.designSystemId,
+      // A project row with designSystemId=null can mean the user picked
+      // "No design system"; do not reapply the global default behind their back.
+      allowAppDefault: project === null,
+    });
     const effectiveDesignSystemId = designSystemSelection.id;
+    const metadata = project?.metadata;
     let allSkillsPromise: ReturnType<typeof listAllSkillLikeEntries> | null = null;
     const loadAllSkills = async () => {
       allSkillsPromise ??= listAllSkillLikeEntries();
@@ -3687,41 +3566,24 @@ export async function startServer({
             if (local) {
               skillBody = local.body + composedSkillBlocks;
               skillName = local.name;
+              // A plugin-local SKILL.md replaces the global skill body, but the
+              // manifest still owns its delivery surface. Preserve it here so
+              // deck plugins keep the slide framework instead of falling back
+              // to a generic one-page HTML generation prompt.
+              const localPluginMode = plugin.manifest.od?.mode;
+              if (
+                localPluginMode === 'prototype'
+                || localPluginMode === 'deck'
+                || localPluginMode === 'template'
+                || localPluginMode === 'design-system'
+                || localPluginMode === 'image'
+                || localPluginMode === 'video'
+                || localPluginMode === 'audio'
+              ) {
+                registerPrimarySkillMode(localPluginMode);
+              }
               activeSkillDir = local.dir;
               registerSkillDir(local.dir);
-            } else {
-              // The plugin references a shared global skill by id
-              // (`od.context.skills[{ ref: '<skill-id>' }]`) instead of
-              // shipping its own SKILL.md — resolve it from the global
-              // registry so the pinned plugin still gets the skill body AND
-              // its companion dir staged into the project cwd (scripts, etc).
-              // Lets many example plugins share one skill without each
-              // duplicating the SKILL.md and its scripts.
-              const skillRef = plugin.manifest?.od?.context?.skills?.find(
-                (ref): ref is { ref: string } =>
-                  typeof (ref as { ref?: unknown })?.ref === 'string'
-                  && (ref as { ref: string }).ref.trim().length > 0,
-              )?.ref?.trim();
-              if (skillRef) {
-                const allSkills = await loadAllSkills();
-                const refSkill = findSkillById(allSkills, skillRef);
-                if (refSkill) {
-                  skillBody = refSkill.body + composedSkillBlocks;
-                  skillName = refSkill.name;
-                  activeSkillDir = refSkill.dir;
-                  registerPrimarySkillMode(refSkill.mode);
-                  registerSkillDir(refSkill.dir);
-                  skillCritiquePolicy = mergeSkillCritiquePolicy(
-                    skillCritiquePolicy,
-                    refSkill.critiquePolicy,
-                  );
-                  if (Array.isArray(refSkill.craftRequires)) {
-                    for (const craft of refSkill.craftRequires) {
-                      if (!skillCraftRequires.includes(craft)) skillCraftRequires.push(craft);
-                    }
-                  }
-                }
-              }
             }
           }
         }
@@ -3846,12 +3708,9 @@ export async function startServer({
     }
 
     const excludedCraft = new Set(designSystemCraftExemptions);
-    // Web-clone fidelity exemption — see `isWebCloneRun` above.
-    const requestedCraft = isWebCloneRun
-      ? []
-      : Array.from(
-          new Set([...skillCraftRequires, ...designSystemCraftApplies]),
-        ).filter((slug) => !excludedCraft.has(slug));
+    const requestedCraft = Array.from(
+      new Set([...skillCraftRequires, ...designSystemCraftApplies]),
+    ).filter((slug) => !excludedCraft.has(slug));
     if (requestedCraft.length > 0) {
       const loaded = await loadCraftSections(CRAFT_DIR, requestedCraft);
       if (loaded.body) {
@@ -4046,19 +3905,12 @@ export async function startServer({
       byokMediaDefaults,
       streamFormat,
       executionProfile: executionProfileFromStreamFormat(streamFormat),
+      connectedExternalMcp: Array.isArray(connectedExternalMcp)
+        ? connectedExternalMcp
+        : undefined,
       ...(pluginBlock ? { pluginBlock } : {}),
       ...(activeStageBlocks ? { activeStageBlocks } : {}),
       userInstructions,
-      freeformDeckSignal,
-      mediaHintSignal,
-      platformHintSignal,
-      // VALIDATION DEFAULT — feat/system-prompt integration branch only.
-      // Slim is the default here so packaged beta builds exercise the
-      // rewritten charter without env plumbing (the packaged sidecar env
-      // allowlist does not forward OD_PROMPT_CORE); OD_PROMPT_CORE=classic
-      // restores the classic stack. main keeps classic as the default —
-      // do NOT carry this flip into a PR against main.
-      promptCoreVariant: process.env.OD_PROMPT_CORE === 'classic' ? undefined : 'slim',
     });
     // The chat handler also needs to know where the active skill lives
     // on disk so it can stage a per-project copy of its side files
@@ -4549,19 +4401,13 @@ export async function startServer({
         streamFormat: def?.streamFormat ?? 'plain',
         locale,
         sessionMode: runSessionMode,
+        connectedExternalMcp,
         mediaExecution: run?.mediaExecution,
         byokMediaDefaults,
         // Plan §3.M2 / §3.V1 — forward the run's snapshot id so the
         // prompt composer can splice in `## Active stage` blocks.
         // Default ON; set OD_BUNDLED_ATOM_PROMPTS=0 to opt out.
         appliedPluginSnapshotId: run?.appliedPluginSnapshotId ?? null,
-        // Scan the same text the agent will receive (transcript-resending
-        // agents carry prior turns inside `message`), so a deck mention
-        // anywhere in the visible conversation keeps the freeform
-        // maybe-deck framework injected.
-        freeformDeckSignal: detectDeckIntentSignal(message, currentPrompt),
-        mediaHintSignal: detectMediaIntentSignal(message, currentPrompt),
-        platformHintSignal: detectPlatformIntentSignal(message, currentPrompt),
       });
 
     run.designSystemId = designSystemSelection?.id ?? null;
@@ -4659,66 +4505,29 @@ export async function startServer({
             : null;
       return requestPrompt ? { prompt: requestPrompt, promptSource: 'message' as const } : { prompt: null };
     };
-    const resolveRunArtifactOutcomeBeforeFinish = () => {
-      if (!run?.id) return null;
-      if (run.artifactOutcome) return run.artifactOutcome;
-
-      const artifactBaseline = runArtifactBaselines.take(run.id);
-      const fallbackOutcome = () => ({
-        artifactCount: runArtifactCountForRun(run),
-        designSystemCreated: runDesignSystemCreatedForRun(run),
-        previewModuleCount: runPreviewModuleCountForRun(run),
-      });
-      let outcome;
-      if (!artifactBaseline || artifactBaseline.contended) {
-        outcome = fallbackOutcome();
-      } else {
-        try {
-          const diff = diffRunArtifacts(
-            artifactBaseline.before,
-            snapshotProjectArtifacts(artifactBaseline.cwd),
-          );
-          outcome = {
-            artifactCount: diff.touched,
-            artifactsCreated: diff.created,
-            artifactsModified: diff.modified,
-            designSystemCreated: diff.designSystemCreated,
-            previewModuleCount: diff.previewModuleCount,
-            projectRoot: artifactBaseline.cwd,
-            diff,
-          };
-        } catch {
-          outcome = fallbackOutcome();
-        }
-      }
-      run.artifactCount = outcome.artifactCount;
-      run.artifactOutcome = outcome;
-      return outcome;
-    };
     const snapshotAiHtmlVersionsBeforeSuccess = async () => {
-      const outcome = resolveRunArtifactOutcomeBeforeFinish();
-      if (!outcome?.diff || !outcome.projectRoot || !run.projectId) return;
+      if (!run?.id || !run.projectId) return;
+      const artifactBaseline = runArtifactBaselines.peek(run.id);
+      if (!artifactBaseline || artifactBaseline.contended) return;
+      let diff;
+      try {
+        diff = diffRunArtifacts(
+          artifactBaseline.before,
+          snapshotProjectArtifacts(artifactBaseline.cwd),
+        );
+      } catch {
+        return;
+      }
       const promptInfo = latestRunPromptForHtmlVersionSnapshot();
       await snapshotAiHtmlVersionsForRun({
         projectsRoot: PROJECTS_DIR,
         projectId: run.projectId,
-        projectRoot: outcome.projectRoot,
-        diff: outcome.diff,
+        projectRoot: artifactBaseline.cwd,
+        diff,
         prompt: promptInfo.prompt,
         ...(promptInfo.promptSource ? { promptSource: promptInfo.promptSource } : {}),
         metadata: projectRecord?.metadata,
       });
-    };
-    // Chain onto the run service's terminal chokepoint so startup rejection,
-    // direct cancellation, shutdown, and every explicit finish path all consume
-    // their filesystem baseline before the terminal SSE frame is published.
-    const previousOnFinalize = run.onFinalize;
-    run.onFinalize = () => {
-      try {
-        previousOnFinalize?.();
-      } finally {
-        resolveRunArtifactOutcomeBeforeFinish();
-      }
     };
     let codexGeneratedImagesDir = resolveCodexGeneratedImagesDir(
       agentId,
@@ -4769,10 +4578,14 @@ export async function startServer({
     let capturedSessionId: string | null = null;
     // --- Model resolution hoisted above the resume-identity guard ---
     // The guard (and the persisted `agent_sessions.model`) must key off the
-    // model identity actually requested for this turn. Explicit `default` is
-    // kept as a real identity because ACP runtimes can leave model selection to
-    // the upstream session's own configured default; omitted models may still
-    // resolve to an available fallback below.
+    // CONCRETE model actually launched, not the raw request token: a user who
+    // picked `default` would otherwise store `default`/null, so changing the
+    // effective default between turns would still pass the guard and resume the
+    // old upstream session under the wrong model (#4704, reported by @nettee).
+    // resolveModelForAgent is hoisted here; the AMR `default`->live-catalog
+    // rewrite is mirrored below so `safeModel` is final before the guard. The
+    // preflight further down stays authoritative for auth/availability and
+    // re-runs the (cached, idempotent) resolution.
     let configuredAgentEnv = {};
     try {
       const appConfig = await readAppConfig(RUNTIME_DATA_DIR);
@@ -4797,11 +4610,6 @@ export async function startServer({
       process.env,
       requestedLiveModelScope,
     );
-    const hasDefaultModelEnvOverride = Boolean(
-      def.defaultModelEnvVar &&
-      typeof process.env[def.defaultModelEnvVar] === 'string' &&
-      process.env[def.defaultModelEnvVar]?.trim(),
-    );
     const safeReasoning =
       typeof reasoning === 'string' && Array.isArray(def.reasoningOptions)
         ? (def.reasoningOptions.find((r) => r.id === reasoning)?.id ?? null)
@@ -4810,10 +4618,10 @@ export async function startServer({
     const agentLaunch = resolveAgentLaunch(def, configuredAgentEnv);
     const resolvedBin = agentLaunch.selectedPath;
     if (def.id === 'amr' && resolvedBin && agentLaunch.launchPath) {
-      // Concretize omitted/default AMR model requests to the live catalog
-      // default before the resume guard. The AMR preflight below applies the
-      // same rewrite before spawn; keeping this earlier copy aligned prevents
-      // stored concrete session models from comparing against raw `default`.
+      // Concretize a default/empty model to the live catalog's first entry, the
+      // same rewrite the AMR preflight applies — done here only so the resume
+      // guard sees the launched model. Read-only + cached (hot on follow-up
+      // turns); the preflight below remains the authoritative gate.
       try {
         const resumeProbe = await resolveAmrModelProbe({ dataDir: RUNTIME_DATA_DIR, env: process.env, readAppConfig });
         const resumeCatalog = await amrModelLoadingCache.get(resumeProbe.cacheKey, {
@@ -4827,18 +4635,8 @@ export async function startServer({
         const resumeModelIds = new Set(resumeLiveModels.map((c) => c?.id).filter(Boolean));
         const askedForDefault =
           typeof model !== 'string' || !model.trim() || model.trim().toLowerCase() === 'default';
-        const defaultRunModel = resolveDefaultModelFromOptions(resumeLiveModels);
-        if (
-          !safeModel ||
-          safeModel === 'default' ||
-          (
-            askedForDefault &&
-            !hasDefaultModelEnvOverride &&
-            defaultRunModel &&
-            (!resumeModelIds.has(safeModel) || safeModel !== defaultRunModel)
-          )
-        ) {
-          safeModel = defaultRunModel ?? safeModel ?? null;
+        if (!safeModel || safeModel === 'default' || (askedForDefault && !resumeModelIds.has(safeModel))) {
+          safeModel = resumeLiveModels[0]?.id ?? safeModel ?? null;
           agentOptions.model = safeModel;
         }
       } catch {
@@ -4855,23 +4653,7 @@ export async function startServer({
             currentCwd: effectiveCwd,
             currentAssistantMessageId: run.assistantMessageId ?? null,
           })
-        : { storedSessionId: null as string | null, resumeSessionId: null as string | null, newSessionId: undefined as string | undefined, isResuming: false, storedStablePromptHash: null as string | null, invalidationReason: null };
-    const publishNativeSessionRecoveryMetadata = () => {
-      if (!run.nativeSessionRecovery) return;
-      design.runs.emit(run, 'diagnostic', {
-        type: 'native_session_recovery',
-        nativeSessionRecovery: run.nativeSessionRecovery,
-      });
-    };
-    run.nativeSessionRecovery = initialNativeSessionRecoveryMetadata({
-      agent: def,
-      supportsSessionResume: agentSupportsSessionResume,
-      isResuming: agentResumeCtx.isResuming,
-      resumeSessionId: agentResumeCtx.resumeSessionId,
-      storedSessionId: agentResumeCtx.storedSessionId,
-      invalidationReason: agentResumeCtx.invalidationReason,
-    });
-    publishNativeSessionRecoveryMetadata();
+        : { resumeSessionId: null as string | null, newSessionId: undefined as string | undefined, isResuming: false, storedStablePromptHash: null as string | null, invalidationReason: null };
     const userRequestPrompt = composeChatUserRequestForAgent(
       message,
       currentPrompt,
@@ -4921,16 +4703,9 @@ export async function startServer({
           'Do not mention this title task to the user. Continue with the normal answer after the title marker.',
         ].join('\n')
       : '';
-    // The connected-external-MCP directive reflects live OAuth token state,
-    // which flips mid-conversation as Bearers expire/refresh. Keeping it out of
-    // the cached stable prefix (daemonSystemPrompt) and re-sending it here in
-    // the per-turn slice keeps the upstream prompt-cache prefix byte-stable
-    // across resumes (protecting the conversation-history cache) while still
-    // giving the model the current MCP auth state on every turn.
-    const mcpConnectedDirective = renderConnectedExternalMcpDirective(connectedExternalMcp);
     const clientInstructionParts = includeStableInstructions
-      ? [researchCommandContract, runContextPrompt, mcpConnectedDirective, browserUsePromptGuard, titleGenerationPrompt, systemPrompt]
-      : [researchCommandContract, runContextPrompt, mcpConnectedDirective, browserUsePromptGuard, titleGenerationPrompt];
+      ? [researchCommandContract, runContextPrompt, browserUsePromptGuard, titleGenerationPrompt, systemPrompt]
+      : [researchCommandContract, runContextPrompt, browserUsePromptGuard, titleGenerationPrompt];
     const clientInstructionPrompt = clientInstructionParts
       .map((part) => (typeof part === 'string' ? part.trim() : ''))
       .filter(Boolean)
@@ -5166,47 +4941,26 @@ export async function startServer({
     // drive a second close-handler pass that finalizes the run as failed before
     // the retry ever spawns.
     const tearDownAttemptForRetry = () => {
-      // Snapshot the failing attempt's child + process group BEFORE we detach
-      // them, so the reap targets THIS attempt's group and never the next one.
-      const priorChild = run.child;
-      const priorProcessGroupId = run.processGroupId;
       // Release the previous child's stdio streams before letting the
       // reference drop — see destroyChildStdio for rationale.
-      destroyChildStdio(priorChild);
-      // Disband the WHOLE process group of the failed attempt, not just the
-      // direct child. A same-run retry that only SIGTERMs run.child leaves the
-      // CLI's spawned descendants (MCP servers, tool subprocesses) orphaned
-      // (re-parented to PID 1), accumulating one leaked group per retry. Reap by
-      // the CAPTURED pgid — the SIGKILL escalation is bound to it, so it can
-      // never hit the next attempt's group (the cross-generation kill fixed in
-      // #5202). On win32 / no pgid, fall back to signalling the direct child.
-      const reaped = design.runs.reapProcessGroup(priorProcessGroupId);
+      destroyChildStdio(run.child);
       if (
-        !reaped &&
-        priorChild &&
-        typeof priorChild.kill === 'function' &&
-        priorChild.exitCode === null &&
-        !priorChild.killed
+        run.child &&
+        typeof run.child.kill === 'function' &&
+        run.child.exitCode === null &&
+        !run.child.killed
       ) {
-        try { priorChild.kill('SIGTERM'); } catch {}
+        try { run.child.kill('SIGTERM'); } catch {}
       }
       run.status = 'queued';
       run.updatedAt = Date.now();
       run.child = null;
-      run.processGroupId = null;
       run.acpSession = null;
       run.exitCode = null;
       run.signal = null;
       run.error = null;
       run.errorCode = null;
       run.stdinOpen = false;
-      // Any run-scoped state that a single attempt writes and that later feeds
-      // terminal classification must be cleared before the next attempt spawns,
-      // or the prior attempt's verdict leaks forward. turnCompletedCleanly is
-      // set by a clean `turn_end` (applyClaudeStreamJsonRunBookkeeping); without
-      // this reset, a clean-but-empty attempt 1 would vouch for a crashed
-      // attempt 2, classifying the run 'succeeded' off a stale flag.
-      run.turnCompletedCleanly = false;
       lifecycle.resetForAttempt(run.retryAttemptCount ?? 0);
       run.analyticsTelemetry = {
         startRequestedAt: run.analyticsTelemetry?.startRequestedAt ?? run.createdAt,
@@ -5297,20 +5051,6 @@ export async function startServer({
     };
     const finishWithRetryDecision = (status, code = null, signal = null) => {
       lifecycle.mark('finalize_start');
-      // Persist the transport-level close mechanism before classifying this
-      // attempt. Runtime fatal/stream signals are only known in the close
-      // handler, and the retry classifier reads this diagnostic to distinguish
-      // them from a generic process exit. Clear the pending value immediately
-      // so a scheduled retry cannot inherit the previous attempt's reason.
-      const rpcCloseReason = deriveRpcCloseReason(status, code, signal);
-      design.runs.emit(run, 'diagnostic', {
-        type: 'runtime_close',
-        rpc_close_reason: rpcCloseReason,
-        status,
-        ...(typeof code === 'number' ? { exit_code: code } : {}),
-        ...(signal ? { signal } : {}),
-      });
-      pendingRpcCloseReason = null;
       const result = runResultFromStatus(status);
       const errorCode = deriveRunErrorCode({
         status,
@@ -5333,7 +5073,7 @@ export async function startServer({
         events: run.events,
       });
       const sideEffects = {
-        ...runSideEffectsForRun(run),
+        ...scanRunEventsForRetrySideEffects(run.events),
         cancelRequested: !!run.cancelRequested,
       };
       const decision = decideSafeRunRetry({
@@ -5396,17 +5136,6 @@ export async function startServer({
         committedWorkSeen &&
         isResumableFailure(failure);
       run.resumable = resumableFailure;
-      // Surface the daemon's failure classification (already computed for
-      // retry-policy + telemetry) on the run so statusBody / the SSE `end` frame
-      // carry it to the chat, which maps failureDetail -> a specific named
-      // failure type + fix. Only meaningful on a failed result.
-      run.failureCategory = result === 'failed' ? failure?.failure_category ?? null : null;
-      run.failureDetail = result === 'failed' ? failure?.failure_detail ?? null : null;
-      // Stamp the classification onto the persisted assistant message too, so a
-      // reload (or any daemon-side persistence without the live web error
-      // handler) keeps the specific failure guidance instead of the coarse
-      // errorCode UI. Mirrors what statusBody / the SSE `end` frame carry live.
-      if (result === 'failed') persistRunFailureClassification(db, run);
       if (resumableFailure) {
         upsertAgentSession(db, {
           conversationId: run.conversationId,
@@ -5417,15 +5146,16 @@ export async function startServer({
           cwd: effectiveCwd,
           lastMessageId: run.assistantMessageId ?? null,
         });
-        run.nativeSessionRecovery = markNativeSessionCaptured({
-          previous: run.nativeSessionRecovery,
-          agentId: def.id,
-          sessionId: liveSessionId,
-          resumed: agentResumeCtx.isResuming,
-        });
-        publishNativeSessionRecoveryMetadata();
       }
       finalizeRetryTelemetry(status, decision, failure, errorCode);
+      const rpcCloseReason = deriveRpcCloseReason(status, code, signal);
+      design.runs.emit(run, 'diagnostic', {
+        type: 'runtime_close',
+        rpc_close_reason: rpcCloseReason,
+        status,
+        ...(typeof code === 'number' ? { exit_code: code } : {}),
+        ...(signal ? { signal } : {}),
+      });
       if (executionProfile === 'filesystem' && result === 'success' && visibleAssistantText.trim().length === 0) {
         const fileNames = filesystemWriteFileNamesFromRunEvents(run.events);
         if (fileNames.length > 0) {
@@ -5442,6 +5172,7 @@ export async function startServer({
           });
         }
       }
+      pendingRpcCloseReason = null;
       design.runs.finish(run, status, code, signal);
       return false;
     };
@@ -5677,24 +5408,17 @@ export async function startServer({
       );
       // A request that came in as 'default'/empty is normally pre-resolved to a
       // concrete id via the agent-wide cached model order; if it still is not,
-      // adopt the catalog's enabled default so the spawn layer always has a
-      // usable real id.
+      // adopt the first catalog entry so the spawn layer always has a real id.
       const userAskedForDefault =
         typeof model !== 'string' ||
         !model.trim() ||
         model.trim().toLowerCase() === 'default';
-      const defaultRunModel = resolveDefaultModelFromOptions(liveModels);
       if (
         !safeModel ||
         safeModel === 'default' ||
-        (
-          userAskedForDefault &&
-          !hasDefaultModelEnvOverride &&
-          defaultRunModel &&
-          (!liveModelIds.has(safeModel) || safeModel !== defaultRunModel)
-        )
+        (userAskedForDefault && !liveModelIds.has(safeModel))
       ) {
-        safeModel = defaultRunModel ?? (safeModel === 'default' ? null : safeModel ?? null);
+        safeModel = liveModels[0]?.id ?? safeModel ?? null;
         agentOptions.model = safeModel;
       }
       if (liveModelIds.size === 0) {
@@ -5928,15 +5652,6 @@ export async function startServer({
             cwd: effectiveCwd,
             lastMessageId: run.assistantMessageId ?? null,
           });
-          if (!agentCapturesSessionId) {
-            run.nativeSessionRecovery = markNativeSessionCaptured({
-              previous: run.nativeSessionRecovery,
-              agentId: def.id,
-              sessionId: createTurnSessionId,
-              resumed: false,
-            });
-            publishNativeSessionRecoveryMetadata();
-          }
           return;
         }
         if (agentResumeCtx.isResuming && agentResumeCtx.resumeSessionId) {
@@ -5954,15 +5669,6 @@ export async function startServer({
             cwd: effectiveCwd,
             lastMessageId: run.assistantMessageId ?? null,
           });
-          if (!agentCapturesSessionId) {
-            run.nativeSessionRecovery = markNativeSessionCaptured({
-              previous: run.nativeSessionRecovery,
-              agentId: def.id,
-              sessionId: agentResumeCtx.resumeSessionId,
-              resumed: true,
-            });
-            publishNativeSessionRecoveryMetadata();
-          }
         }
       };
     }
@@ -6204,7 +5910,6 @@ export async function startServer({
           OD_BROWSER_USE_REGISTRY_PATH: run.browserUse.diagnostics?.registryPath ?? '',
         }
       : {};
-    const configuredAgentSpawnEnv = createDaemonDataDirConfiguredAgentEnv(configuredAgentEnv);
     const agentSpawnEnv = spawnEnvForAgent(
       def.id,
       {
@@ -6212,12 +5917,12 @@ export async function startServer({
         ...(def.env || {}),
         ...browserUseRuntimeEnv,
       },
-      configuredAgentSpawnEnv,
+      configuredAgentEnv,
       undefined,
       { resolvedBin: agentLaunch.selectedPath },
     );
     if (def.id === 'amr') {
-      const loginStatus = readVelaLoginStatus(agentSpawnEnv, configuredAgentSpawnEnv);
+      const loginStatus = readVelaLoginStatus(agentSpawnEnv, configuredAgentEnv);
       if (!loginStatus.loggedIn) {
         cleanupPromptFile();
         revokeToolToken('child_exit');
@@ -6230,11 +5935,17 @@ export async function startServer({
         return design.runs.finish(run, 'failed', 1, null);
       }
     }
-    const odMediaEnv = createOpenDesignToolEnv({
-      daemonUrl,
-      projectDir: cwd,
-      projectId: typeof projectId === 'string' ? projectId : null,
-    });
+    const odMediaEnv = {
+      OD_BIN,
+      OD_NODE_BIN,
+      OD_DAEMON_URL: daemonUrl,
+      ...(typeof projectId === 'string' && projectId && cwd
+        ? {
+            OD_PROJECT_ID: projectId,
+            OD_PROJECT_DIR: cwd,
+          }
+        : {}),
+    };
     if (run.cancelRequested || design.runs.isTerminal(run.status)) {
       cleanupPromptFile();
       revokeToolToken('child_exit');
@@ -6901,10 +6612,6 @@ export async function startServer({
     // follows the result that triggered it in the stream. (PR #3375 review:
     // Copilot and ACP bypassed the guard by calling send('agent', …) directly.)
     function emitAgentEvent(ev: any) {
-      // Fold work-completeness signals (TodoWrite snapshot / truncation) off the
-      // stream BEFORE the send, so run.lastTodoSnapshot / run.truncatedMidTurn are
-      // set by the time finish() derives run.endedWithUnfinishedWork (#1247/#1060).
-      captureRunWorkCompletenessSignals(run, ev);
       send('agent', ev);
       observeToolEventForLoop(ev);
     }
@@ -6948,6 +6655,7 @@ export async function startServer({
         }
         send('error', createSseErrorPayload('AGENT_EXECUTION_FAILED', agentStreamError, {
           details: ev.raw ? { raw: ev.raw } : undefined,
+          retryable: false,
         }));
         return;
       }
@@ -6965,13 +6673,6 @@ export async function startServer({
         ev.sessionId.length > 0
       ) {
         capturedSessionId = ev.sessionId;
-        run.nativeSessionRecovery = markNativeSessionCaptured({
-          previous: run.nativeSessionRecovery,
-          agentId: def.id,
-          sessionId: capturedSessionId,
-          resumed: agentResumeCtx.isResuming,
-        });
-        publishNativeSessionRecoveryMetadata();
       }
       lastAgentEventPhase = summarizeAgentEventForInactivity(ev);
       noteAgentActivity();
@@ -7015,28 +6716,6 @@ export async function startServer({
         noteCliReadyAt();
         if (ev?.type === 'error') {
           if (agentStreamError) return;
-          // Hold back a resume-failure error so the close handler's transparent
-          // reseed stays invisible. An is_error result frame on a dead --resume
-          // now surfaces here as a stream error; the resume-target-missing
-          // block in the close handler clears the stale handle and re-runs the
-          // turn fresh, so forwarding this error would flash an execution
-          // failure a beat before the invisible recovery. Mirrors the ACP
-          // resume_failed suppression below; the close handler stays the sole
-          // authority on how a resume failure ends.
-          if (
-            (def.resumesSessionViaCli === true || def.resumesSessionViaAcpLoad === true) &&
-            agentResumeCtx.isResuming &&
-            !run.resumeAutoReseeded &&
-            isAgentResumeFailure(def.id, agentStderrTail, agentStdoutTail)
-          ) {
-            design.runs.emit(run, 'diagnostic', {
-              type: 'agent_resume_failed_suppressed',
-              agent_id: def.id,
-              reason: 'resume_failed',
-              previous_session_id: agentResumeCtx.resumeSessionId ?? null,
-            });
-            return;
-          }
           flushVisibleAgentStderr();
           const message = String((ev as any).message || 'Claude Code stream error');
           const failureText = [
@@ -7383,12 +7062,6 @@ export async function startServer({
         if (!run.resumeAutoReseeded) {
           run.resumeAutoReseeded = true;
           run.resumeAutoReseededFrom = agentResumeCtx.resumeSessionId ?? null;
-          run.nativeSessionRecovery = markNativeSessionAutoReseeded({
-            previous: run.nativeSessionRecovery,
-            agentId: def.id,
-            previousSessionId: agentResumeCtx.resumeSessionId,
-          });
-          publishNativeSessionRecoveryMetadata();
           // Persisted to the per-run events.jsonl that the help → diagnostics
           // export bundles, so the whole resume → fail → auto-reseed chain is
           // visible in a support bundle without any user-facing signal.
@@ -7398,7 +7071,6 @@ export async function startServer({
             reason: 'resume_failed',
             previous_session_id: agentResumeCtx.resumeSessionId ?? null,
             stale_session_cleared: true,
-            nativeSessionRecovery: run.nativeSessionRecovery,
           });
           scheduleRetryRestart(0);
           return;
@@ -7461,7 +7133,7 @@ export async function startServer({
         markRpcCloseReason('empty_output');
         send('error', createSseErrorPayload(
           'AGENT_EXECUTION_FAILED',
-          'Agent completed without producing any output. The model or provider may have returned an empty response. Check the agent logs for upstream errors, then try re-authenticating the agent, checking quota, or switching models.',
+          'Agent completed without producing any output. The model or provider may have returned an empty response — check the agent logs for upstream errors.',
           { retryable: true },
         ));
         return finishWithRetryDecision('failed', code, signal);
@@ -7587,7 +7259,7 @@ export async function startServer({
       const acpCleanCompletion =
         typeof acpSession?.completedSuccessfully === 'function' &&
         acpSession.completedSuccessfully();
-      const runArtifactSideEffects = runSideEffectsForRun(run);
+      const runArtifactSideEffects = scanRunEventsForRetrySideEffects(run.events);
       const status = classifyChatRunCloseStatus({
         cancelRequested: !!run.cancelRequested,
         code,
@@ -7793,13 +7465,6 @@ export async function startServer({
             cwd: effectiveCwd,
             lastMessageId: run.assistantMessageId ?? null,
           });
-          run.nativeSessionRecovery = markNativeSessionCaptured({
-            previous: run.nativeSessionRecovery,
-            agentId: def.id,
-            sessionId: sessionPath,
-            resumed: agentResumeCtx.isResuming,
-          });
-          publishNativeSessionRecoveryMetadata();
         }
       }
       // ACP session/load adapters (AMR/vela) report a durable upstream handle
@@ -7822,13 +7487,6 @@ export async function startServer({
           cwd: effectiveCwd,
           lastMessageId: run.assistantMessageId ?? null,
         });
-        run.nativeSessionRecovery = markNativeSessionCaptured({
-          previous: run.nativeSessionRecovery,
-          agentId: def.id,
-          sessionId: acpSession.getDurableSessionId(),
-          resumed: agentResumeCtx.isResuming,
-        });
-        publishNativeSessionRecoveryMetadata();
       }
       if (status === 'succeeded') {
         try {
