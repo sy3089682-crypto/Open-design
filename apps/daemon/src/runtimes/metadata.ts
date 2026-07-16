@@ -87,6 +87,10 @@ const AGENT_INSTALL_LINKS: Record<
     installUrl: 'https://zcode.z.ai',
     docsUrl: 'https://zcode.z.ai/cn/docs/welcome',
   },
+  atomcode: {
+    installUrl: 'https://atomcode.atomgit.com/docs/en/quickstart.html',
+    docsUrl: 'https://atomcode.atomgit.com/docs/en/index.html',
+  },
 };
 
 function sanitizeHttpsUrl(value: string | undefined): string | undefined {
