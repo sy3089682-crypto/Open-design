@@ -8,8 +8,10 @@ import {
   CLOUDFLARE_PAGES_PROVIDER_ID,
   cloudflarePagesProjectNameForProject,
   deployConfigPath,
+  DISPLAYDEV_PROVIDER_ID,
   VERCEL_PROVIDER_ID,
   SAVED_CLOUDFLARE_TOKEN_MASK,
+  SAVED_DISPLAYDEV_TOKEN_MASK,
 } from '../src/deploy.js';
 import { ensureProject } from '../src/projects.js';
 import { startServer } from '../src/server.js';
@@ -91,6 +93,227 @@ describe('deploy provider routes', () => {
         accountId: 'account_456',
         projectName: '',
       });
+
+      const emptyDisplayResp = await fetch(
+        `${baseUrl}/api/deploy/config?providerId=${DISPLAYDEV_PROVIDER_ID}`,
+      );
+      expect(emptyDisplayResp.status).toBe(200);
+      expect(await emptyDisplayResp.json()).toMatchObject({
+        providerId: DISPLAYDEV_PROVIDER_ID,
+        configured: false,
+        tokenMask: '',
+        apiUrl: 'https://api.display.dev',
+      });
+
+      const displayResp = await fetch(`${baseUrl}/api/deploy/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          providerId: DISPLAYDEV_PROVIDER_ID,
+          token: 'Bearer dsp_live_secret',
+          apiUrl: 'https://api.display.test:3331/',
+          displayDev: {
+            defaultArtifactName: 'Demo',
+            defaultVisibility: 'public',
+          },
+        }),
+      });
+      expect(displayResp.status).toBe(200);
+      expect(await displayResp.json()).toMatchObject({
+        providerId: DISPLAYDEV_PROVIDER_ID,
+        configured: true,
+        tokenMask: SAVED_DISPLAYDEV_TOKEN_MASK,
+        apiUrl: 'https://api.display.test:3331',
+        displayDev: {
+          defaultArtifactName: 'Demo',
+          defaultVisibility: 'public',
+        },
+      });
+
+      const invalidDisplayResp = await fetch(`${baseUrl}/api/deploy/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          providerId: DISPLAYDEV_PROVIDER_ID,
+          apiUrl: 'ftp://api.display.test',
+        }),
+      });
+      expect(invalidDisplayResp.status).toBe(400);
+      expect(await invalidDisplayResp.json()).toMatchObject({
+        error: {
+          code: 'BAD_REQUEST',
+          message: 'display.dev API URL must be a valid HTTP or HTTPS URL.',
+        },
+      });
+
+      const invalidDisplayDefaultCases: Array<[unknown, string]> = [
+        [
+          'bad',
+          'display.dev settings must be an object.',
+        ],
+        [
+          [],
+          'display.dev settings must be an object.',
+        ],
+        [
+          { defaultVisibility: 'publik' },
+          'display.dev defaultVisibility must be "public", "company", or "private".',
+        ],
+        [
+          { defaultShowBranding: 'sometimes' },
+          'display.dev defaultShowBranding must be "inherit", "show", or "hide".',
+        ],
+        [
+          { defaultSharedWith: ['ok@example.com', 123] },
+          'display.dev defaultSharedWith must contain only strings.',
+        ],
+      ];
+      for (const [displayDev, message] of invalidDisplayDefaultCases) {
+        const invalidDefaultResp = await fetch(`${baseUrl}/api/deploy/config`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            providerId: DISPLAYDEV_PROVIDER_ID,
+            displayDev,
+          }),
+        });
+        expect(invalidDefaultResp.status).toBe(400);
+        expect(await invalidDefaultResp.json()).toMatchObject({
+          error: {
+            code: 'BAD_REQUEST',
+            message,
+          },
+        });
+      }
+
+      await writeFile(deployConfigPath(DISPLAYDEV_PROVIDER_ID), JSON.stringify({
+        token: 'dsp_live_secret',
+        apiUrl: 'api.display.test:3331',
+      }));
+      const invalidSavedDisplayResp = await fetch(
+        `${baseUrl}/api/deploy/config?providerId=${DISPLAYDEV_PROVIDER_ID}`,
+      );
+      expect(invalidSavedDisplayResp.status).toBe(400);
+      expect(await invalidSavedDisplayResp.json()).toMatchObject({
+        error: {
+          code: 'BAD_REQUEST',
+          message: 'display.dev API URL must be a valid HTTP or HTTPS URL.',
+        },
+      });
+    } finally {
+      if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
+      else process.env.OD_USER_STATE_DIR = priorStateRoot;
+      await rm(stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects display.dev deploys when the saved API URL is malformed', async () => {
+    const dataDir = process.env.OD_DATA_DIR;
+    if (!dataDir) throw new Error('OD_DATA_DIR is required for daemon route tests');
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'od-displaydev-invalid-config-route-'));
+    const priorStateRoot = process.env.OD_USER_STATE_DIR;
+    process.env.OD_USER_STATE_DIR = stateRoot;
+    try {
+      const projectId = `displaydev-invalid-config-${Date.now()}`;
+      const dir = await ensureProject(path.join(dataDir, 'projects'), projectId);
+      await writeFile(path.join(dir, 'index.html'), '<!doctype html><h1>Hello</h1>');
+      await writeFile(deployConfigPath(DISPLAYDEV_PROVIDER_ID), JSON.stringify({
+        token: 'dsp_live_secret',
+        apiUrl: 'api.display.test:3331',
+      }));
+
+      const realFetch = globalThis.fetch;
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof Request
+              ? input.url
+              : String(input);
+        if (url.startsWith(baseUrl)) return realFetch(input, init);
+        throw new Error(`unexpected external fetch: ${url}`);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const resp = await fetch(`${baseUrl}/api/projects/${projectId}/deploy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: 'index.html',
+          providerId: DISPLAYDEV_PROVIDER_ID,
+        }),
+      });
+
+      expect(resp.status).toBe(400);
+      expect(await resp.json()).toMatchObject({
+        error: {
+          code: 'BAD_REQUEST',
+          message: 'display.dev API URL must be a valid HTTP or HTTPS URL.',
+        },
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
+      else process.env.OD_USER_STATE_DIR = priorStateRoot;
+      await rm(stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('maps display.dev publish network failures to upstream unavailable', async () => {
+    const dataDir = process.env.OD_DATA_DIR;
+    if (!dataDir) throw new Error('OD_DATA_DIR is required for daemon route tests');
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'od-displaydev-network-route-'));
+    const priorStateRoot = process.env.OD_USER_STATE_DIR;
+    process.env.OD_USER_STATE_DIR = stateRoot;
+    try {
+      const projectId = `displaydev-network-${Date.now()}`;
+      const dir = await ensureProject(path.join(dataDir, 'projects'), projectId);
+      await writeFile(path.join(dir, 'index.html'), '<!doctype html><h1>Hello</h1>');
+
+      const createProjectResp = await fetch(`${baseUrl}/api/projects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: projectId,
+          name: 'display.dev network route test',
+          skillId: null,
+          designSystemId: null,
+        }),
+      });
+      expect(createProjectResp.status).toBe(200);
+
+      const realFetch = globalThis.fetch;
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof Request
+              ? input.url
+              : String(input);
+        if (url.startsWith(baseUrl)) return realFetch(input, init);
+        throw new TypeError('fetch failed');
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      try {
+        const deployResp = await fetch(`${baseUrl}/api/projects/${projectId}/deploy`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: 'index.html',
+            providerId: DISPLAYDEV_PROVIDER_ID,
+          }),
+        });
+        const deployText = await deployResp.text();
+        expect(deployResp.status, deployText).toBe(502);
+        expect(JSON.parse(deployText)).toMatchObject({
+          error: {
+            code: 'UPSTREAM_UNAVAILABLE',
+            message: 'display.dev is unreachable.',
+          },
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
     } finally {
       if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
       else process.env.OD_USER_STATE_DIR = priorStateRoot;
@@ -185,6 +408,739 @@ describe('deploy provider routes', () => {
       entry: 'index.html',
       totalFiles: 1,
     });
+  });
+
+  it('keeps display.dev preflight aligned with the single-file publish set', async () => {
+    const dataDir = process.env.OD_DATA_DIR;
+    if (!dataDir) throw new Error('OD_DATA_DIR is required for daemon route tests');
+    const projectId = `displaydev-preflight-${Date.now()}`;
+    const dir = await ensureProject(path.join(dataDir, 'projects'), projectId);
+    await writeFile(
+      path.join(dir, 'index.html'),
+      '<!doctype html><meta name="viewport" content="width=device-width"><h1>Hello</h1>',
+    );
+    await writeFile(
+      path.join(dir, 'unused.html'),
+      '<!doctype html><meta name="viewport" content="width=device-width"><h1>Unused</h1>',
+    );
+
+    const resp = await fetch(`${baseUrl}/api/projects/${projectId}/deploy/preflight`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName: 'index.html',
+        providerId: DISPLAYDEV_PROVIDER_ID,
+      }),
+    });
+
+    expect(resp.status).toBe(200);
+    const body = await resp.json() as {
+      files: Array<{ path: string }>;
+      [key: string]: unknown;
+    };
+    expect(body).toMatchObject({
+      providerId: DISPLAYDEV_PROVIDER_ID,
+      entry: 'index.html',
+      totalFiles: 1,
+    });
+    expect(body.files.map((file) => file.path).sort()).toEqual(['index.html']);
+  });
+
+  it('does not infer display.dev claim state when an API key is saved', async () => {
+    const dataDir = process.env.OD_DATA_DIR;
+    if (!dataDir) throw new Error('OD_DATA_DIR is required for daemon route tests');
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'od-displaydev-claim-route-'));
+    const priorStateRoot = process.env.OD_USER_STATE_DIR;
+    process.env.OD_USER_STATE_DIR = stateRoot;
+    const projectId = `displaydev-claim-${Date.now()}`;
+    const dir = await ensureProject(path.join(dataDir, 'projects'), projectId);
+    await writeFile(path.join(dir, 'index.html'), '<!doctype html><h1>Hello</h1>');
+    try {
+      const createProjectResp = await fetch(`${baseUrl}/api/projects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: projectId,
+          name: 'display.dev claim route test',
+          skillId: null,
+          designSystemId: null,
+        }),
+      });
+      expect(createProjectResp.status).toBe(200);
+
+      const realFetch = globalThis.fetch;
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof Request
+              ? input.url
+              : String(input);
+        const method = init?.method || (input instanceof Request ? input.method : 'GET');
+        if (url.startsWith(baseUrl)) return realFetch(input, init);
+        if (url.endsWith('/v1/public/artifacts') && method === 'POST') {
+          return new Response(JSON.stringify({
+            shortId: 'anon1234',
+            previewUrl: 'https://public.dsp.so/anon1234',
+            claimUrl: 'https://api.display.dev/v1/claim/claim_123',
+            expiresAt: '2026-06-26T00:00:00.000Z',
+          }), {
+            status: 201,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url === 'https://public.dsp.so/anon1234' && method === 'HEAD') {
+          return new Response('', { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${method} ${url}`);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      try {
+        const deployResp = await fetch(`${baseUrl}/api/projects/${projectId}/deploy`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: 'index.html',
+            providerId: DISPLAYDEV_PROVIDER_ID,
+          }),
+        });
+        const deployText = await deployResp.text();
+        expect(deployResp.status, deployText).toBe(200);
+        expect(JSON.parse(deployText)).toMatchObject({
+          providerId: DISPLAYDEV_PROVIDER_ID,
+          url: 'https://public.dsp.so/anon1234',
+          displayDev: {
+            mode: 'anonymous',
+            shortId: 'anon1234',
+            claimUrl: 'https://api.display.dev/v1/claim/claim_123',
+            expiresAt: '2026-06-26T00:00:00.000Z',
+          },
+        });
+
+        const saveResp = await fetch(`${baseUrl}/api/deploy/config`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            providerId: DISPLAYDEV_PROVIDER_ID,
+            token: 'Bearer dsp_live_secret',
+            displayDevClaim: { projectId, fileName: 'index.html' },
+          }),
+        });
+        expect(saveResp.status).toBe(200);
+
+        const deploymentsResp = await fetch(`${baseUrl}/api/projects/${projectId}/deployments`);
+        expect(deploymentsResp.status).toBe(200);
+        const deploymentsBody = await deploymentsResp.json() as { deployments: Array<any> };
+        expect(deploymentsBody.deployments[0]).toMatchObject({
+          providerId: DISPLAYDEV_PROVIDER_ID,
+          displayDev: {
+            mode: 'anonymous',
+            shortId: 'anon1234',
+            claimUrl: 'https://api.display.dev/v1/claim/claim_123',
+            expiresAt: '2026-06-26T00:00:00.000Z',
+          },
+        });
+        expect(deploymentsBody.deployments[0]).not.toHaveProperty('providerMetadata');
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
+      else process.env.OD_USER_STATE_DIR = priorStateRoot;
+      await rm(stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps authenticated display.dev deploy responses successful when access hydration fails', async () => {
+    const dataDir = process.env.OD_DATA_DIR;
+    if (!dataDir) throw new Error('OD_DATA_DIR is required for daemon route tests');
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'od-displaydev-hydration-fail-route-'));
+    const priorStateRoot = process.env.OD_USER_STATE_DIR;
+    process.env.OD_USER_STATE_DIR = stateRoot;
+    const projectId = `displaydev-hydration-fail-${Date.now()}`;
+    const dir = await ensureProject(path.join(dataDir, 'projects'), projectId);
+    await writeFile(path.join(dir, 'index.html'), '<!doctype html><h1>Hello</h1>');
+    try {
+      const createProjectResp = await fetch(`${baseUrl}/api/projects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: projectId,
+          name: 'display.dev hydration failure route test',
+          skillId: null,
+          designSystemId: null,
+        }),
+      });
+      expect(createProjectResp.status).toBe(200);
+
+      const saveVercelResp = await fetch(`${baseUrl}/api/deploy/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          providerId: VERCEL_PROVIDER_ID,
+          token: 'vercel-token-secret',
+        }),
+      });
+      expect(saveVercelResp.status).toBe(200);
+
+      const saveResp = await fetch(`${baseUrl}/api/deploy/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          providerId: DISPLAYDEV_PROVIDER_ID,
+          token: 'Bearer dsp_live_secret',
+          displayDev: {
+            defaultVisibility: 'private',
+            defaultSharedWith: ['fallback@example.com'],
+            defaultShowBranding: 'hide',
+          },
+        }),
+      });
+      expect(saveResp.status).toBe(200);
+
+      let artifactGetCalls = 0;
+      const realFetch = globalThis.fetch;
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof Request
+              ? input.url
+              : String(input);
+        const method = init?.method || (input instanceof Request ? input.method : 'GET');
+        if (url.startsWith(baseUrl)) return realFetch(input, init);
+        if (url.includes('/v13/deployments') && method === 'POST') {
+          return new Response(JSON.stringify({
+            id: 'vercel-hydration-ok',
+            readyState: 'READY',
+            url: 'vercel-hydration.example',
+          }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.includes('/v13/deployments/vercel-hydration-ok') && method === 'GET') {
+          return new Response(JSON.stringify({
+            id: 'vercel-hydration-ok',
+            readyState: 'READY',
+            url: 'vercel-hydration.example',
+          }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url === 'https://vercel-hydration.example' && method === 'HEAD') {
+          return new Response('', { status: 200 });
+        }
+        if (url.endsWith('/v1/artifacts') && method === 'POST') {
+          return new Response(JSON.stringify({
+            shortId: 'owned1234',
+            url: 'https://display.dsp.so/owned1234-demo',
+            version: 1,
+          }), {
+            status: 201,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.endsWith('/v1/artifacts/owned1234') && method === 'GET') {
+          artifactGetCalls += 1;
+          if (artifactGetCalls === 1) {
+            return new Response(JSON.stringify({ error: 'temporary display.dev outage' }), {
+              status: 503,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          return new Response(JSON.stringify({ error: 'temporary display.dev outage on list' }), {
+            status: 503,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url === 'https://display.dsp.so/owned1234-demo' && method === 'HEAD') {
+          return new Response('', { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${method} ${url}`);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      try {
+        const vercelResp = await fetch(`${baseUrl}/api/projects/${projectId}/deploy`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: 'index.html',
+            providerId: VERCEL_PROVIDER_ID,
+          }),
+        });
+        const vercelText = await vercelResp.text();
+        expect(vercelResp.status, vercelText).toBe(200);
+
+        const deployResp = await fetch(`${baseUrl}/api/projects/${projectId}/deploy`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: 'index.html',
+            providerId: DISPLAYDEV_PROVIDER_ID,
+          }),
+        });
+        const deployText = await deployResp.text();
+        expect(deployResp.status, deployText).toBe(200);
+        const deployBody = JSON.parse(deployText);
+        expect(deployBody).toMatchObject({
+          providerId: DISPLAYDEV_PROVIDER_ID,
+          url: 'https://display.dsp.so/owned1234-demo',
+          status: 'ready',
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned1234',
+            accessSettingsMissing: true,
+          },
+        });
+        expect(artifactGetCalls).toBe(1);
+
+        const deploymentsResp = await fetch(`${baseUrl}/api/projects/${projectId}/deployments`);
+        const deploymentsText = await deploymentsResp.text();
+        expect(deploymentsResp.status, deploymentsText).toBe(200);
+        const deploymentsBody = JSON.parse(deploymentsText) as { deployments: Array<any> };
+        expect(deploymentsBody.deployments).toEqual(expect.arrayContaining([
+          expect.objectContaining({
+            providerId: VERCEL_PROVIDER_ID,
+            url: 'https://vercel-hydration.example',
+            status: 'ready',
+          }),
+          expect.objectContaining({
+            providerId: DISPLAYDEV_PROVIDER_ID,
+            url: 'https://display.dsp.so/owned1234-demo',
+          }),
+        ]));
+        const displayDevDeployment = deploymentsBody.deployments.find((deployment) => (
+          deployment.providerId === DISPLAYDEV_PROVIDER_ID
+        ));
+        expect(displayDevDeployment).toMatchObject({
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned1234',
+            accessSettingsMissing: true,
+          },
+        });
+        expect(artifactGetCalls).toBe(2);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
+      else process.env.OD_USER_STATE_DIR = priorStateRoot;
+      await rm(stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    {
+      upstreamStatus: 404,
+      message: 'display.dev artifact was not found',
+    },
+    {
+      upstreamStatus: 403,
+      message: 'display.dev access denied',
+    },
+    {
+      upstreamStatus: 409,
+      message: 'display.dev version conflict',
+    },
+  ])(
+    'keeps display.dev deploy responses successful when upstream $upstreamStatus access hydration fails',
+    async ({ upstreamStatus, message }) => {
+      const dataDir = process.env.OD_DATA_DIR;
+      if (!dataDir) throw new Error('OD_DATA_DIR is required for daemon route tests');
+      const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'od-displaydev-upstream-code-route-'));
+      const priorStateRoot = process.env.OD_USER_STATE_DIR;
+      process.env.OD_USER_STATE_DIR = stateRoot;
+      const projectId = `displaydev-upstream-code-${upstreamStatus}-${Date.now()}`;
+      const dir = await ensureProject(path.join(dataDir, 'projects'), projectId);
+      await writeFile(path.join(dir, 'index.html'), '<!doctype html><h1>Hello</h1>');
+      try {
+        const createProjectResp = await fetch(`${baseUrl}/api/projects`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: projectId,
+            name: `display.dev upstream ${upstreamStatus} route test`,
+            skillId: null,
+            designSystemId: null,
+          }),
+        });
+        expect(createProjectResp.status).toBe(200);
+
+        const saveResp = await fetch(`${baseUrl}/api/deploy/config`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            providerId: DISPLAYDEV_PROVIDER_ID,
+            token: 'Bearer dsp_live_secret',
+          }),
+        });
+        expect(saveResp.status).toBe(200);
+
+        const realFetch = globalThis.fetch;
+        const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+          const url =
+            typeof input === 'string'
+              ? input
+              : input instanceof Request
+                ? input.url
+                : String(input);
+          const method = init?.method || (input instanceof Request ? input.method : 'GET');
+          if (url.startsWith(baseUrl)) return realFetch(input, init);
+          if (url.endsWith('/v1/artifacts') && method === 'POST') {
+            return new Response(JSON.stringify({
+              shortId: 'owned1234',
+              url: 'https://display.dsp.so/owned1234-demo',
+              version: 1,
+            }), {
+              status: 201,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          if (url.endsWith('/v1/artifacts/owned1234') && method === 'GET') {
+            return new Response(JSON.stringify({ error: message }), {
+              status: upstreamStatus,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          if (url === 'https://display.dsp.so/owned1234-demo' && method === 'HEAD') {
+            return new Response('', { status: 200 });
+          }
+          throw new Error(`Unexpected fetch: ${method} ${url}`);
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        try {
+          const deployResp = await fetch(`${baseUrl}/api/projects/${projectId}/deploy`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fileName: 'index.html',
+              providerId: DISPLAYDEV_PROVIDER_ID,
+            }),
+          });
+          const deployText = await deployResp.text();
+          expect(deployResp.status, deployText).toBe(200);
+          const deployBody = JSON.parse(deployText);
+          expect(deployBody).toMatchObject({
+            providerId: DISPLAYDEV_PROVIDER_ID,
+            url: 'https://display.dsp.so/owned1234-demo',
+            status: 'ready',
+            displayDev: {
+              mode: 'authenticated',
+              shortId: 'owned1234',
+              accessSettingsMissing: true,
+            },
+          });
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      } finally {
+        if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
+        else process.env.OD_USER_STATE_DIR = priorStateRoot;
+        await rm(stateRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('omits display.dev access overrides on plain owned redeploys', async () => {
+    const dataDir = process.env.OD_DATA_DIR;
+    if (!dataDir) throw new Error('OD_DATA_DIR is required for daemon route tests');
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'od-displaydev-owned-route-'));
+    const priorStateRoot = process.env.OD_USER_STATE_DIR;
+    process.env.OD_USER_STATE_DIR = stateRoot;
+    const projectId = `displaydev-owned-${Date.now()}`;
+    const dir = await ensureProject(path.join(dataDir, 'projects'), projectId);
+    await writeFile(path.join(dir, 'index.html'), '<!doctype html><h1>Hello</h1>');
+    try {
+      const createProjectResp = await fetch(`${baseUrl}/api/projects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: projectId,
+          name: 'display.dev owned route test',
+          skillId: null,
+          designSystemId: null,
+        }),
+      });
+      expect(createProjectResp.status).toBe(200);
+
+      const saveResp = await fetch(`${baseUrl}/api/deploy/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          providerId: DISPLAYDEV_PROVIDER_ID,
+          token: 'Bearer dsp_live_secret',
+          displayDev: {
+            defaultArtifactName: 'Config default',
+            defaultVisibility: 'company',
+            defaultSharedWith: ['default@example.com'],
+            defaultShowBranding: 'inherit',
+          },
+        }),
+      });
+      expect(saveResp.status).toBe(200);
+
+      const updateBodies: Array<{
+        name: unknown;
+        visibility: unknown;
+        sharedWith: unknown[];
+        clearSharedWith: unknown;
+        showBranding: unknown;
+      }> = [];
+      const createAuthHeaders: string[] = [];
+      const updateAuthHeaders: string[] = [];
+      const updateIfMatchHeaders: string[] = [];
+      let failAccessReads = false;
+      const authHeader = (headers: RequestInit['headers'] | undefined) => {
+        if (!headers) return '';
+        if (headers instanceof Headers) return headers.get('Authorization') || '';
+        if (Array.isArray(headers)) {
+          const found = headers.find(([key]) => key?.toLowerCase() === 'authorization');
+          return typeof found?.[1] === 'string' ? found[1] : '';
+        }
+        const value = (headers as Record<string, string | undefined>).Authorization
+          || (headers as Record<string, string | undefined>).authorization;
+        return value || '';
+      };
+      const requestHeader = (headers: RequestInit['headers'] | undefined, name: string) => {
+        if (!headers) return '';
+        if (headers instanceof Headers) return headers.get(name) || '';
+        if (Array.isArray(headers)) {
+          const found = headers.find(([key]) => key?.toLowerCase() === name.toLowerCase());
+          return typeof found?.[1] === 'string' ? found[1] : '';
+        }
+        const value = (headers as Record<string, string | undefined>)[name]
+          || (headers as Record<string, string | undefined>)[name.toLowerCase()];
+        return value || '';
+      };
+      const realFetch = globalThis.fetch;
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof Request
+              ? input.url
+              : String(input);
+        const method = init?.method || (input instanceof Request ? input.method : 'GET');
+        if (url.startsWith(baseUrl)) return realFetch(input, init);
+        if (url.endsWith('/v1/artifacts') && method === 'POST') {
+          createAuthHeaders.push(authHeader(init?.headers));
+          return new Response(JSON.stringify({
+            shortId: 'owned1234',
+            url: 'https://display.dsp.so/owned1234-demo',
+            version: 1,
+          }), {
+            status: 201,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url.endsWith('/v1/artifacts/owned1234') && method === 'GET') {
+          if (failAccessReads) {
+            return new Response(JSON.stringify({ error: 'temporary display.dev outage on check-link' }), {
+              status: 503,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          return new Response(JSON.stringify({
+            shortId: 'owned1234',
+            url: 'https://display.dsp.so/owned1234-demo',
+            currentVersion: 1,
+            visibility: 'private',
+            sharedWith: ['person@example.com'],
+            showBranding: false,
+          }), {
+            status: 200,
+            headers: { 'content-type': 'application/json', etag: '"v1"' },
+          });
+        }
+        if (url.endsWith('/v1/artifacts/owned1234') && method === 'PUT') {
+          if (!(init?.body instanceof FormData)) throw new Error('Expected FormData body');
+          updateAuthHeaders.push(authHeader(init?.headers));
+          updateIfMatchHeaders.push(requestHeader(init?.headers, 'If-Match'));
+          updateBodies.push({
+            name: init.body.get('name'),
+            visibility: init.body.get('visibility'),
+            sharedWith: init.body.getAll('sharedWith'),
+            clearSharedWith: init.body.get('clearSharedWith'),
+            showBranding: init.body.get('showBranding'),
+          });
+          return new Response(JSON.stringify({
+            shortId: 'owned1234',
+            url: 'https://display.dsp.so/owned1234-demo',
+            version: 2,
+          }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (url === 'https://display.dsp.so/owned1234-demo' && method === 'HEAD') {
+          return new Response('', { status: 200 });
+        }
+        throw new Error(`Unexpected fetch: ${method} ${url}`);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      try {
+        const firstDeployResp = await fetch(`${baseUrl}/api/projects/${projectId}/deploy`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: 'index.html',
+            providerId: DISPLAYDEV_PROVIDER_ID,
+            displayDev: {
+              visibility: 'private',
+              sharedWith: ['person@example.com'],
+              showBranding: 'hide',
+            },
+          }),
+        });
+        const firstDeployText = await firstDeployResp.text();
+        expect(firstDeployResp.status, firstDeployText).toBe(200);
+        expect(JSON.parse(firstDeployText)).toMatchObject({
+          providerId: DISPLAYDEV_PROVIDER_ID,
+          target: 'preview',
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned1234',
+            visibility: 'private',
+            sharedWith: ['person@example.com'],
+            showBranding: 'hide',
+          },
+        });
+
+        const secondDeployResp = await fetch(`${baseUrl}/api/projects/${projectId}/deploy`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: 'index.html',
+            providerId: DISPLAYDEV_PROVIDER_ID,
+          }),
+        });
+        const secondDeployText = await secondDeployResp.text();
+        expect(secondDeployResp.status, secondDeployText).toBe(200);
+        const secondDeployment = JSON.parse(secondDeployText) as { id: string };
+        expect(secondDeployment).toMatchObject({
+          providerId: DISPLAYDEV_PROVIDER_ID,
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned1234',
+            visibility: 'private',
+            sharedWith: ['person@example.com'],
+            showBranding: 'hide',
+          },
+        });
+
+        expect(updateBodies).toEqual([{
+          name: null,
+          visibility: null,
+          sharedWith: [],
+          clearSharedWith: null,
+          showBranding: null,
+        }]);
+        expect(createAuthHeaders).toEqual(['Bearer dsp_live_secret']);
+        expect(updateAuthHeaders).toEqual(['Bearer dsp_live_secret']);
+        expect(updateIfMatchHeaders).toEqual(['"v1"']);
+
+        const checkResp = await fetch(`${baseUrl}/api/projects/${projectId}/deployments/${secondDeployment.id}/check-link`, {
+          method: 'POST',
+        });
+        const checkText = await checkResp.text();
+        expect(checkResp.status, checkText).toBe(200);
+        expect(JSON.parse(checkText)).toMatchObject({
+          status: 'ready',
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned1234',
+            visibility: 'private',
+            sharedWith: ['person@example.com'],
+            showBranding: 'hide',
+          },
+        });
+
+        failAccessReads = true;
+        const failedCheckResp = await fetch(`${baseUrl}/api/projects/${projectId}/deployments/${secondDeployment.id}/check-link`, {
+          method: 'POST',
+        });
+        const failedCheckText = await failedCheckResp.text();
+        expect(failedCheckResp.status, failedCheckText).toBe(503);
+        expect(JSON.parse(failedCheckText)).toMatchObject({
+          error: {
+            code: 'UPSTREAM_UNAVAILABLE',
+            message: 'temporary display.dev outage on check-link',
+          },
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
+      else process.env.OD_USER_STATE_DIR = priorStateRoot;
+      await rm(stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects display.dev deploys with referenced assets before publishing externally', async () => {
+    const dataDir = process.env.OD_DATA_DIR;
+    if (!dataDir) throw new Error('OD_DATA_DIR is required for daemon route tests');
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'od-displaydev-multifile-route-'));
+    const priorStateRoot = process.env.OD_USER_STATE_DIR;
+    process.env.OD_USER_STATE_DIR = stateRoot;
+    const projectId = `displaydev-multifile-${Date.now()}`;
+    const dir = await ensureProject(path.join(dataDir, 'projects'), projectId);
+    await writeFile(
+      path.join(dir, 'index.html'),
+      '<!doctype html><link rel="stylesheet" href="style.css"><h1>Hello</h1>',
+    );
+    await writeFile(path.join(dir, 'style.css'), 'h1 { color: rebeccapurple; }');
+    try {
+      const createProjectResp = await fetch(`${baseUrl}/api/projects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: projectId,
+          name: 'display.dev multi-file route test',
+          skillId: null,
+          designSystemId: null,
+        }),
+      });
+      expect(createProjectResp.status).toBe(200);
+
+      const realFetch = globalThis.fetch;
+      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof Request
+              ? input.url
+              : String(input);
+        if (url.startsWith(baseUrl)) return realFetch(input, init);
+        throw new Error(`No external display.dev fetch expected for multi-file rejection: ${url}`);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      try {
+        const deployResp = await fetch(`${baseUrl}/api/projects/${projectId}/deploy`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName: 'index.html',
+            providerId: DISPLAYDEV_PROVIDER_ID,
+          }),
+        });
+        expect(deployResp.status).toBe(400);
+        const deployBody = await deployResp.json() as {
+          error?: { message?: string; details?: { unsupportedFiles?: string[] } };
+        };
+        expect(deployBody.error?.message).toMatch(/single-file HTML previews/i);
+        expect(deployBody.error?.details?.unsupportedFiles).toEqual(['style.css']);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    } finally {
+      if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
+      else process.env.OD_USER_STATE_DIR = priorStateRoot;
+      await rm(stateRoot, { recursive: true, force: true });
+    }
   });
 
   it('derives Cloudflare Pages project names from the Open Design project', async () => {

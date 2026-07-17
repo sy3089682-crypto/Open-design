@@ -9,7 +9,9 @@ import { installMockOpenDesignHost } from '@open-design/host/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ANNOTATION_EVENT } from '../../src/components/PreviewDrawOverlay';
 
-const { saveTemplateMock } = vi.hoisted(() => ({
+const { analyticsNewRequestIdMock, analyticsTrackMock, saveTemplateMock } = vi.hoisted(() => ({
+  analyticsNewRequestIdMock: vi.fn(() => 'request-1'),
+  analyticsTrackMock: vi.fn(),
   saveTemplateMock: vi.fn(),
 }));
 
@@ -17,10 +19,6 @@ const { saveTemplateMock } = vi.hoisted(() => ({
 // (eventName, props) pairs FileViewer emits. The real provider returns a
 // no-op `track` outside a provider tree, so swapping in a spy changes no
 // behavior for the rest of the suite — it just records calls.
-const { analyticsTrackMock } = vi.hoisted(() => ({
-  analyticsTrackMock: vi.fn(),
-}));
-
 vi.mock('../../src/analytics/provider', async () => {
   const actual = await vi.importActual<typeof import('../../src/analytics/provider')>(
     '../../src/analytics/provider',
@@ -33,13 +31,12 @@ vi.mock('../../src/analytics/provider', async () => {
       setIdentity: () => undefined,
       setConfigureGlobals: () => undefined,
       setUserId: () => undefined,
-      anonymousId: 'test-anon',
+      anonymousId: 'test-anonymous',
       sessionId: 'test-session',
-      newRequestId: () => 'test-request',
+      newRequestId: analyticsNewRequestIdMock,
     }),
   };
 });
-
 vi.mock('../../src/state/projects', async () => {
   const actual = await vi.importActual<typeof import('../../src/state/projects')>(
     '../../src/state/projects',
@@ -86,6 +83,8 @@ const TEST_SNAPSHOT_DATA_URL = 'data:image/png;base64,c25hcHNob3Q=';
 afterEach(() => {
   cleanup();
   __resetPreviewIsolationCache();
+  analyticsNewRequestIdMock.mockClear();
+  analyticsTrackMock.mockClear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   analyticsTrackMock.mockReset();
@@ -2463,6 +2462,2451 @@ describe('FileViewer SVG artifacts', () => {
     expect(await openDeployModal()).toBeTruthy();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps display.dev deploy available when deployment history fails to load', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          error: {
+            code: 'BAD_REQUEST',
+            message: 'temporary display.dev outage',
+          },
+        }), { status: 503 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: false,
+          tokenMask: '',
+          target: 'preview',
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }));
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const displayDevItems = await screen.findAllByRole('menuitem', { name: /Deploy to display.dev/i });
+    fireEvent.click(displayDevItems[0]!);
+
+    await screen.findByRole('dialog');
+    expect(await screen.findByText('temporary display.dev outage')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    expect(screen.getByLabelText('Name')).toBeInTheDocument();
+    expect(screen.getByLabelText('Visibility')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Deploy to display.dev/i })).toBeEnabled();
+  });
+
+  it('ignores a stale passive display.dev deployment-load failure after the modal loads successfully', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    let deploymentsCalls = 0;
+    let finishPassiveDeployments!: () => void;
+    const passiveDeployments = new Promise<Response>((resolve) => {
+      finishPassiveDeployments = () => resolve(new Response(JSON.stringify({
+        error: {
+          code: 'UPSTREAM_UNAVAILABLE',
+          message: 'stale display.dev outage',
+        },
+      }), { status: 503 }));
+    });
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url === '/api/projects/project-1/deployments') {
+        deploymentsCalls += 1;
+        if (deploymentsCalls === 1) return passiveDeployments;
+        return new Response(JSON.stringify({ deployments: [] }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: false,
+          tokenMask: '',
+          target: 'preview',
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }));
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    await waitFor(() => expect(deploymentsCalls).toBe(1));
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const displayDevItems = await screen.findAllByRole('menuitem', { name: /Deploy to display.dev/i });
+    fireEvent.click(displayDevItems[0]!);
+
+    await screen.findByRole('dialog');
+    expect(await screen.findByLabelText('Name')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Deploy to display.dev/i })).toBeEnabled();
+
+    await act(async () => {
+      finishPassiveDeployments();
+      await passiveDeployments;
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('stale display.dev outage')).toBeNull();
+    expect(screen.getByRole('button', { name: /Deploy to display.dev/i })).toBeEnabled();
+  });
+
+  it('clears stale deployment state when deployments fail to load for another file', async () => {
+    const firstFile = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const secondFile = baseFile({
+      name: 'about.html',
+      path: 'about.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'About',
+        entry: 'about.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    let deploymentsCalls = 0;
+    const nextFileDeployments = deferredResponse();
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url === '/api/projects/project-1/deployments') {
+        deploymentsCalls += 1;
+        if (deploymentsCalls === 1) {
+          return new Response(JSON.stringify({
+            deployments: [
+              {
+                id: 'vercel-deploy',
+                projectId: 'project-1',
+                fileName: 'index.html',
+                providerId: 'vercel-self',
+                url: 'https://vercel.example',
+                deploymentCount: 1,
+                target: 'preview',
+                status: 'ready',
+                createdAt: 1,
+                updatedAt: 2,
+              },
+            ],
+          }), { status: 200 });
+        }
+        return nextFileDeployments.promise;
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }));
+
+    const { rerender } = render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={firstFile}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+    await waitFor(() => expect(deploymentsCalls).toBe(1));
+
+    rerender(
+      <FileViewer projectId="project-1" projectKind="prototype" file={secondFile}
+        liveHtml="<html><body><h1>About</h1></body></html>"
+      />,
+    );
+    await waitFor(() => expect(deploymentsCalls).toBe(2));
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    await screen.findByRole('menuitem', { name: /Deploy to Vercel/i });
+    expect(screen.queryByRole('menuitem', { name: /Copy share link/i })).toBeNull();
+    expect(screen.queryByText('https://vercel.example')).toBeNull();
+
+    await act(async () => {
+      nextFileDeployments.resolve(new Response(JSON.stringify({
+        error: {
+          code: 'UPSTREAM_UNAVAILABLE',
+          message: 'temporary display.dev outage',
+        },
+      }), { status: 503 }));
+      await nextFileDeployments.promise;
+    });
+  });
+
+  it('keeps current non-display share state when display.dev deployment hydration fails', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      mtime: 1,
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    let deploymentsCalls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url === '/api/projects/project-1/deployments') {
+        deploymentsCalls += 1;
+        if (deploymentsCalls === 1) {
+          return new Response(JSON.stringify({
+            deployments: [
+              {
+                id: 'vercel-deploy',
+                projectId: 'project-1',
+                fileName: 'index.html',
+                providerId: 'vercel-self',
+                url: 'https://vercel.example/current',
+                deploymentCount: 1,
+                target: 'preview',
+                status: 'ready',
+                createdAt: 1,
+                updatedAt: 2,
+              },
+            ],
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          error: {
+            code: 'UPSTREAM_UNAVAILABLE',
+            message: 'display.dev access unavailable',
+          },
+        }), { status: 503 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: '',
+          target: 'preview',
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }));
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+    await waitFor(() => expect(deploymentsCalls).toBe(1));
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Deploy to display.dev/i }));
+    await waitFor(() => expect(deploymentsCalls).toBe(2));
+    expect(await screen.findByText('display.dev access unavailable')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    expect(await screen.findByRole('menuitem', { name: /Copy share link/i })).toBeInTheDocument();
+  });
+
+  it('does not expose an incomplete authenticated display.dev deployment as the latest share link', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://app.display.dev/incomplete-demo',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              displayDev: {
+                mode: 'authenticated',
+                shortId: 'owned1234',
+                accessSettingsMissing: true,
+              },
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }));
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByText('https://app.display.dev/incomplete-demo')).toBeNull();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    await screen.findByRole('menuitem', { name: /Deploy to Vercel/i });
+    expect(screen.queryByRole('menuitem', { name: /Copy share link/i })).toBeNull();
+    expect(screen.queryByText('https://app.display.dev/incomplete-demo')).toBeNull();
+  });
+
+  it('keeps display.dev deploy available without clearing other provider state when saving config does not reload deployments', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    let saveCalls = 0;
+    let deploymentsCalls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        deploymentsCalls += 1;
+        if (deploymentsCalls === 1) {
+          return new Response(JSON.stringify({
+            deployments: [
+              {
+                id: 'vercel-deploy',
+                projectId: 'project-1',
+                fileName: 'index.html',
+                providerId: 'vercel-self',
+                url: 'https://vercel.example/current',
+                deploymentCount: 1,
+                target: 'preview',
+                status: 'ready',
+                createdAt: 1,
+                updatedAt: 2,
+              },
+            ],
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          error: {
+            code: 'UPSTREAM_UNAVAILABLE',
+            message: 'temporary display.dev outage',
+          },
+        }), { status: 503 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self' && method === 'GET') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultVisibility: 'company',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+          target: 'preview',
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config' && method === 'PUT') {
+        saveCalls += 1;
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultVisibility: 'company',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+          target: 'preview',
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }));
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+      liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+    await waitFor(() => expect(deploymentsCalls).toBe(1));
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Deploy to display.dev/i }));
+
+    await screen.findByRole('dialog');
+    await waitFor(() => expect(deploymentsCalls).toBe(2));
+    expect(await screen.findByText('temporary display.dev outage')).toBeInTheDocument();
+    const saveButton = screen.getByRole('button', { name: 'Save' });
+    expect(saveButton).toBeEnabled();
+    fireEvent.click(saveButton);
+
+    await waitFor(() => expect(saveCalls).toBe(1));
+    expect(await screen.findByText('temporary display.dev outage')).toBeInTheDocument();
+    expect(screen.getByLabelText('Name')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Deploy to display.dev/i })).toBeEnabled();
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    expect(await screen.findByRole('menuitem', { name: /Copy share link/i })).toBeInTheDocument();
+  });
+
+  it('keeps display.dev deploy available when save reload returns incomplete authenticated metadata', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    let saveCalls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        if (saveCalls > 0) {
+          return new Response(JSON.stringify({
+            deployments: [
+              {
+                id: 'displaydev-deploy',
+                projectId: 'project-1',
+                fileName: 'index.html',
+                providerId: 'displaydev-self',
+                url: 'https://app.display.dev/private-demo',
+                deploymentCount: 1,
+                target: 'preview',
+                status: 'ready',
+                displayDev: {
+                  mode: 'authenticated',
+                  shortId: 'owned1234',
+                  accessSettingsMissing: true,
+                },
+                createdAt: 1,
+                updatedAt: 2,
+              },
+            ],
+          }), { status: 200 });
+        }
+        return new Response(JSON.stringify({
+          error: {
+            code: 'UPSTREAM_UNAVAILABLE',
+            message: 'temporary display.dev outage',
+          },
+        }), { status: 503 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self' && method === 'GET') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultVisibility: 'company',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+          target: 'preview',
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config' && method === 'PUT') {
+        saveCalls += 1;
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultVisibility: 'company',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+          target: 'preview',
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }));
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Deploy to display.dev/i }));
+
+    await screen.findByRole('dialog');
+    expect(await screen.findByText('temporary display.dev outage')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(saveCalls).toBe(1));
+    expect(await screen.findByText('Could not load deployments. Retry before publishing.')).toBeInTheDocument();
+    expect(screen.queryByText('https://app.display.dev/private-demo')).toBeNull();
+    expect(screen.getByLabelText('Name')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Deploy to display.dev/i })).toBeEnabled();
+  });
+
+  it.each([
+    ['Vercel', 'vercel-self', 'https://vercel.example'],
+    ['Cloudflare Pages', 'cloudflare-pages', 'https://pages.example.pages.dev'],
+  ])('does not show a %s deployment in the display.dev modal', async (_label, providerId, deployedUrl) => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: `${providerId}-deploy`,
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId,
+              url: deployedUrl,
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: '',
+          displayDev: {
+            defaultVisibility: 'company',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+          target: 'preview',
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Deploy to display\.dev/i }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(screen.getByRole('heading', { name: /Deploy to display\.dev/i })).toBeTruthy();
+    expect(dialog.querySelector('.deploy-result-block')).toBeNull();
+    expect(screen.queryByText(deployedUrl)).toBeNull();
+    expect(screen.getByRole('button', { name: /Deploy to display\.dev/i })).toBeTruthy();
+  });
+
+  it('keeps display.dev deploy disabled until provider state is hydrated', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    let deploymentsCallCount = 0;
+    let resolveModalDeployments!: (response: Response) => void;
+    const modalDeployments = new Promise<Response>((resolve) => {
+      resolveModalDeployments = resolve;
+    });
+    const deployRequests: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        deploymentsCallCount += 1;
+        if (deploymentsCallCount === 1) {
+          return new Response(JSON.stringify({ deployments: [] }), { status: 200 });
+        }
+        return modalDeployments;
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultVisibility: 'company',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+          target: 'preview',
+        }), { status: 200 });
+      }
+      if (url === '/api/projects/project-1/deploy' && method === 'POST') {
+        deployRequests.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+        return new Response(JSON.stringify({
+          id: 'displaydev-deploy',
+          projectId: 'project-1',
+          fileName: 'index.html',
+          providerId: 'displaydev-self',
+          url: 'https://personal.dsp.so/owned-preview',
+          deploymentCount: 2,
+          target: 'preview',
+          status: 'ready',
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned-preview',
+            visibility: 'company',
+            sharedWith: [],
+            showBranding: 'inherit',
+          },
+          createdAt: 1,
+          updatedAt: 2,
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Deploy to display\.dev/i }));
+
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Deploy to display\.dev/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Save/i })).toBeDisabled();
+
+    await act(async () => {
+      resolveModalDeployments(new Response(JSON.stringify({
+        deployments: [
+          {
+            id: 'displaydev-deploy',
+            projectId: 'project-1',
+            fileName: 'index.html',
+            providerId: 'displaydev-self',
+            url: 'https://personal.dsp.so/owned-preview',
+            deploymentCount: 1,
+            target: 'preview',
+            status: 'ready',
+            displayDev: {
+              mode: 'authenticated',
+              shortId: 'owned-preview',
+              visibility: 'company',
+              sharedWith: [],
+              showBranding: 'inherit',
+            },
+            createdAt: 1,
+            updatedAt: 2,
+          },
+        ],
+      }), { status: 200 }));
+      await modalDeployments;
+    });
+
+    const redeployButton = await screen.findByRole('button', { name: /Redeploy to display\.dev/i });
+    await waitFor(() => {
+      expect(redeployButton).not.toBeDisabled();
+    });
+    fireEvent.click(redeployButton);
+
+    await waitFor(() => {
+      expect(deployRequests).toHaveLength(1);
+    });
+    expect(deployRequests[0]).toMatchObject({
+      providerId: 'displaydev-self',
+      fileName: 'index.html',
+    });
+    expect(deployRequests[0]).not.toHaveProperty('displayDev');
+  });
+
+  it('keeps the anonymous display.dev claim URL visible when an API key is configured', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://public.dsp.so/demo',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              displayDev: {
+                mode: 'anonymous',
+                shortId: 'demo',
+                claimUrl: 'https://app.display.dev/claim?code=abc',
+                expiresAt: '2026-06-27T00:00:00.000Z',
+              },
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const displayDevItems = await screen.findAllByRole('menuitem', { name: /Deploy to display.dev/i });
+    fireEvent.click(displayDevItems[0]!);
+
+    await waitFor(() => {
+      expect((screen.getByLabelText(/display\.dev API key/i) as HTMLInputElement).value).toBe('saved-displaydev-token');
+    });
+    expect(screen.getAllByText('https://public.dsp.so/demo').length).toBeGreaterThan(0);
+    expect(screen.getByText('Claim URL')).toBeTruthy();
+    expect(screen.getByText('https://app.display.dev/claim?code=abc')).toBeTruthy();
+  });
+
+  it('clears a saved display.dev API key before redeploying anonymously', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    let clearedToken = false;
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://app.display.dev/demo',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              displayDev: {
+                mode: 'authenticated',
+                shortId: 'demo',
+                visibility: 'company',
+                sharedWith: [],
+                showBranding: 'inherit',
+              },
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config' && method === 'PUT') {
+        const body = JSON.parse(String(init?.body || '{}')) as { clearToken?: boolean; token?: string };
+        expect(body).toMatchObject({
+          providerId: 'displaydev-self',
+          token: '',
+          clearToken: true,
+        });
+        clearedToken = true;
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: '',
+        }), { status: 200 });
+      }
+      if (url === '/api/projects/project-1/deploy' && method === 'POST') {
+        return new Response(JSON.stringify(clearedToken
+          ? {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://public.dsp.so/demo-anon',
+              deploymentCount: 2,
+              target: 'preview',
+              status: 'ready',
+              displayDev: {
+                mode: 'anonymous',
+                shortId: 'demo-anon',
+                claimUrl: 'https://app.display.dev/claim?code=anon',
+                expiresAt: '2026-06-27T00:00:00.000Z',
+              },
+              createdAt: 1,
+              updatedAt: 3,
+            }
+          : {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://app.display.dev/demo',
+              deploymentCount: 2,
+              target: 'preview',
+              status: 'ready',
+              displayDev: {
+                mode: 'authenticated',
+                shortId: 'demo',
+                visibility: 'company',
+                sharedWith: [],
+                showBranding: 'inherit',
+              },
+              createdAt: 1,
+              updatedAt: 3,
+            }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const displayDevItems = await screen.findAllByRole('menuitem', { name: /Deploy to display.dev/i });
+    fireEvent.click(displayDevItems[0]!);
+
+    const apiKeyInput = await screen.findByLabelText(/display\.dev API key/i);
+    await waitFor(() => {
+      expect((apiKeyInput as HTMLInputElement).value).toBe('saved-displaydev-token');
+    });
+    fireEvent.change(apiKeyInput, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /Redeploy to display.dev/i }));
+
+    await waitFor(() => {
+      expect(clearedToken).toBe(true);
+    });
+    expect((await screen.findAllByText('https://public.dsp.so/demo-anon')).length).toBeGreaterThan(0);
+    expect(screen.getByText('Claim URL')).toBeTruthy();
+    expect(screen.getByText('https://app.display.dev/claim?code=anon')).toBeTruthy();
+  });
+
+  it('saves a typed display.dev API key before publishing an authenticated preview', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const configRequest: { body?: Record<string, unknown> } = {};
+    const deployRequests: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({ deployments: [] }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: false,
+          tokenMask: '',
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config' && method === 'PUT') {
+        configRequest.body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultArtifactName: '',
+            defaultVisibility: 'company',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/projects/project-1/deploy' && method === 'POST') {
+        deployRequests.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+        return new Response(JSON.stringify({
+          id: 'displaydev-deploy',
+          projectId: 'project-1',
+          fileName: 'index.html',
+          providerId: 'displaydev-self',
+          url: 'https://app.display.dev/owned-demo',
+          deploymentCount: 1,
+          target: 'preview',
+          status: 'ready',
+          statusMessage: 'Owned link is ready.',
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned1234',
+            visibility: 'company',
+            sharedWith: [],
+            showBranding: 'inherit',
+          },
+          createdAt: 1,
+          updatedAt: 2,
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const displayDevItems = await screen.findAllByRole('menuitem', { name: /Deploy to display.dev/i });
+    fireEvent.click(displayDevItems[0]!);
+
+    const apiKeyInput = await screen.findByLabelText(/display\.dev API key/i);
+    fireEvent.change(apiKeyInput, { target: { value: 'dsp_live_secret' } });
+    fireEvent.click(screen.getByRole('button', { name: /Deploy to display.dev/i }));
+
+    await waitFor(() => {
+      expect(configRequest.body).toBeDefined();
+      expect(deployRequests).toHaveLength(1);
+    });
+    expect(configRequest.body).toMatchObject({
+      providerId: 'displaydev-self',
+      token: 'dsp_live_secret',
+    });
+    expect(deployRequests[0]).toMatchObject({
+      providerId: 'displaydev-self',
+      fileName: 'index.html',
+      displayDev: {
+        visibility: 'company',
+        showBranding: 'inherit',
+      },
+    });
+    expect((deployRequests[0]?.displayDev as Record<string, unknown>).sharedWith).toBeUndefined();
+    expect((await screen.findAllByText('https://app.display.dev/owned-demo')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Claim URL')).toBeNull();
+  });
+
+  it('does not store a display.dev deploy response with incomplete authenticated metadata', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const deployRequests: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://app.display.dev/old-ready-demo',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              displayDev: {
+                mode: 'authenticated',
+                shortId: 'owned1234',
+                visibility: 'company',
+                sharedWith: [],
+                showBranding: 'inherit',
+              },
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultArtifactName: '',
+            defaultVisibility: 'company',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/projects/project-1/deploy' && method === 'POST') {
+        deployRequests.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+        return new Response(JSON.stringify({
+          id: 'displaydev-deploy',
+          projectId: 'project-1',
+          fileName: 'index.html',
+          providerId: 'displaydev-self',
+          url: 'https://app.display.dev/incomplete-demo',
+          deploymentCount: 2,
+          target: 'preview',
+          status: 'ready',
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned1234',
+            accessSettingsMissing: true,
+          },
+          createdAt: 1,
+          updatedAt: 2,
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }));
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Redeploy to display.dev/i }));
+    expect((await screen.findAllByText('https://app.display.dev/old-ready-demo')).length).toBeGreaterThan(0);
+    fireEvent.click(await screen.findByRole('button', { name: /Redeploy to display.dev/i }));
+
+    await waitFor(() => expect(deployRequests).toHaveLength(1));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Could not load deployments. Retry before publishing.');
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    expect(screen.queryByText('https://app.display.dev/old-ready-demo')).toBeNull();
+    expect(screen.queryByText('https://app.display.dev/incomplete-demo')).toBeNull();
+    expect(screen.getByRole('button', { name: /Deploy to display.dev/i })).toBeEnabled();
+  });
+
+  it('clears stale display.dev state when an authenticated redeploy fails during access hydration', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const deployRequests: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://app.display.dev/old-ready-demo',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              displayDev: {
+                mode: 'authenticated',
+                shortId: 'owned1234',
+                visibility: 'company',
+                sharedWith: [],
+                showBranding: 'inherit',
+              },
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultArtifactName: '',
+            defaultVisibility: 'company',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/projects/project-1/deploy' && method === 'POST') {
+        deployRequests.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+        return new Response(JSON.stringify({
+          error: {
+            code: 'UPSTREAM_UNAVAILABLE',
+            message: 'display.dev access settings unavailable',
+          },
+        }), { status: 503 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }));
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Redeploy to display.dev/i }));
+    expect((await screen.findAllByText('https://app.display.dev/old-ready-demo')).length).toBeGreaterThan(0);
+    fireEvent.click(await screen.findByRole('button', { name: /Redeploy to display.dev/i }));
+
+    await waitFor(() => expect(deployRequests).toHaveLength(1));
+    expect((await screen.findAllByText('display.dev access settings unavailable')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('https://app.display.dev/old-ready-demo')).toBeNull();
+    expect(screen.getByRole('button', { name: /Deploy to display.dev/i })).toBeEnabled();
+  });
+
+  it('persists changed display.dev defaults when deploying from the modal', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    let savedDisplayDev = {
+      defaultArtifactName: '',
+      defaultVisibility: 'company',
+      defaultSharedWith: [] as string[],
+      defaultShowBranding: 'inherit',
+    };
+    const configRequest: { body?: Record<string, unknown> } = {};
+    const deployRequests: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({ deployments: [] }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: savedDisplayDev,
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config' && method === 'PUT') {
+        configRequest.body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        savedDisplayDev = {
+          defaultArtifactName: '',
+          defaultVisibility: 'private',
+          defaultSharedWith: [],
+          defaultShowBranding: 'inherit',
+        };
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: savedDisplayDev,
+        }), { status: 200 });
+      }
+      if (url === '/api/projects/project-1/deploy' && method === 'POST') {
+        deployRequests.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+        return new Response(JSON.stringify({
+          id: 'displaydev-deploy',
+          projectId: 'project-1',
+          fileName: 'index.html',
+          providerId: 'displaydev-self',
+          url: 'https://app.display.dev/private-default',
+          deploymentCount: 1,
+          target: 'preview',
+          status: 'ready',
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned1234',
+            visibility: 'private',
+            sharedWith: [],
+            showBranding: 'inherit',
+          },
+          createdAt: 1,
+          updatedAt: 2,
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const displayDevItems = await screen.findAllByRole('menuitem', { name: /Deploy to display.dev/i });
+    fireEvent.click(displayDevItems[0]!);
+
+    const visibilitySelect = await screen.findByLabelText('Visibility');
+    expect((visibilitySelect as HTMLSelectElement).value).toBe('company');
+    fireEvent.change(visibilitySelect, { target: { value: 'private' } });
+    fireEvent.click(screen.getByRole('button', { name: /Deploy to display.dev/i }));
+
+    await waitFor(() => {
+      expect(configRequest.body).toBeDefined();
+      expect(deployRequests).toHaveLength(1);
+    });
+    expect(configRequest.body).toMatchObject({
+      providerId: 'displaydev-self',
+      displayDev: {
+        defaultVisibility: 'private',
+      },
+    });
+    expect(deployRequests[0]).toMatchObject({
+      providerId: 'displaydev-self',
+      displayDev: {
+        visibility: 'private',
+      },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Cancel/i }));
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const reopenItems = await screen.findAllByRole('menuitem', { name: /display.dev/i });
+    fireEvent.click(reopenItems[0]!);
+
+    await waitFor(() => {
+      expect((screen.getByLabelText('Visibility') as HTMLSelectElement).value).toBe('private');
+    });
+  });
+
+  it('omits hidden display.dev recipients when visibility changes away from private', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const configRequest: { body?: Record<string, unknown> } = {};
+    const deployRequests: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({ deployments: [] }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultArtifactName: '',
+            defaultVisibility: 'private',
+            defaultSharedWith: ['old@example.com'],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config' && method === 'PUT') {
+        configRequest.body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultArtifactName: '',
+            defaultVisibility: 'company',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/projects/project-1/deploy' && method === 'POST') {
+        deployRequests.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+        return new Response(JSON.stringify({
+          id: 'displaydev-deploy',
+          projectId: 'project-1',
+          fileName: 'index.html',
+          providerId: 'displaydev-self',
+          url: 'https://app.display.dev/company-demo',
+          deploymentCount: 1,
+          target: 'preview',
+          status: 'ready',
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned1234',
+            visibility: 'company',
+            sharedWith: [],
+            showBranding: 'inherit',
+          },
+          createdAt: 1,
+          updatedAt: 2,
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const displayDevItems = await screen.findAllByRole('menuitem', { name: /Deploy to display.dev/i });
+    fireEvent.click(displayDevItems[0]!);
+
+    const visibilitySelect = await screen.findByLabelText('Visibility');
+    expect((visibilitySelect as HTMLSelectElement).value).toBe('private');
+    expect((screen.getByLabelText('Share with') as HTMLInputElement).value).toBe('old@example.com');
+    fireEvent.change(visibilitySelect, { target: { value: 'company' } });
+    expect(screen.queryByLabelText('Share with')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Deploy to display.dev/i }));
+
+    await waitFor(() => {
+      expect(configRequest.body).toBeDefined();
+      expect(deployRequests).toHaveLength(1);
+    });
+    expect(configRequest.body).toMatchObject({
+      providerId: 'displaydev-self',
+      displayDev: {
+        defaultVisibility: 'company',
+        defaultSharedWith: [],
+      },
+    });
+    expect(deployRequests[0]).toMatchObject({
+      providerId: 'displaydev-self',
+      displayDev: {
+        visibility: 'company',
+        showBranding: 'inherit',
+      },
+    });
+    expect((deployRequests[0]?.displayDev as Record<string, unknown>).sharedWith).toBeUndefined();
+  });
+
+  it('clears display.dev recipients when an owned private redeploy leaves private visibility', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const configRequest: { body?: Record<string, unknown> } = {};
+    const deployRequests: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://app.display.dev/private-demo',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              displayDev: {
+                mode: 'authenticated',
+                shortId: 'owned1234',
+                visibility: 'private',
+                sharedWith: ['old@example.com'],
+                showBranding: 'inherit',
+              },
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultArtifactName: '',
+            defaultVisibility: 'private',
+            defaultSharedWith: ['old@example.com'],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config' && method === 'PUT') {
+        configRequest.body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultArtifactName: '',
+            defaultVisibility: 'company',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/projects/project-1/deploy' && method === 'POST') {
+        deployRequests.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+        return new Response(JSON.stringify({
+          id: 'displaydev-deploy',
+          projectId: 'project-1',
+          fileName: 'index.html',
+          providerId: 'displaydev-self',
+          url: 'https://app.display.dev/company-demo',
+          deploymentCount: 2,
+          target: 'preview',
+          status: 'ready',
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned1234',
+            visibility: 'company',
+            sharedWith: [],
+            showBranding: 'inherit',
+          },
+          createdAt: 1,
+          updatedAt: 3,
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const displayDevItems = await screen.findAllByRole('menuitem', { name: /Deploy to display.dev/i });
+    fireEvent.click(displayDevItems[0]!);
+
+    const visibilitySelect = await screen.findByLabelText('Visibility');
+    expect((visibilitySelect as HTMLSelectElement).value).toBe('private');
+    expect((screen.getByLabelText('Share with') as HTMLInputElement).value).toBe('old@example.com');
+    fireEvent.change(visibilitySelect, { target: { value: 'company' } });
+    expect(screen.queryByLabelText('Share with')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Redeploy to display.dev/i }));
+
+    await waitFor(() => {
+      expect(deployRequests).toHaveLength(1);
+    });
+    expect(configRequest.body).toBeUndefined();
+    expect(deployRequests[0]?.displayDev).toEqual({
+      visibility: 'company',
+      sharedWith: [],
+    });
+  });
+
+  it('does not overwrite display.dev access settings on a plain owned redeploy', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const deployRequests: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://app.display.dev/private-demo',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              displayDev: {
+                mode: 'authenticated',
+                shortId: 'owned1234',
+                visibility: 'private',
+                sharedWith: ['live@example.com'],
+                showBranding: 'hide',
+              },
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultVisibility: 'company',
+            defaultSharedWith: ['old@example.com'],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/projects/project-1/deploy' && method === 'POST') {
+        deployRequests.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+        return new Response(JSON.stringify({
+          id: 'displaydev-deploy',
+          projectId: 'project-1',
+          fileName: 'index.html',
+          providerId: 'displaydev-self',
+          url: 'https://app.display.dev/private-demo',
+          deploymentCount: 2,
+          target: 'preview',
+          status: 'ready',
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned1234',
+            visibility: 'private',
+            sharedWith: ['live@example.com'],
+            showBranding: 'hide',
+          },
+          createdAt: 1,
+          updatedAt: 3,
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const displayDevItems = await screen.findAllByRole('menuitem', { name: /Deploy to display.dev/i });
+    fireEvent.click(displayDevItems[0]!);
+    await screen.findByRole('dialog');
+    expect(screen.getByLabelText('Name')).toHaveAttribute('placeholder', 'Leave blank to keep the current name');
+    expect((screen.getByLabelText('Visibility') as HTMLSelectElement).value).toBe('private');
+    expect((screen.getByLabelText('Share with') as HTMLInputElement).value).toBe('live@example.com');
+    expect((screen.getByLabelText('Show branding') as HTMLSelectElement).value).toBe('hide');
+    fireEvent.click(screen.getByRole('button', { name: /Redeploy to display.dev/i }));
+
+    await waitFor(() => {
+      expect(deployRequests).toHaveLength(1);
+    });
+    expect(deployRequests[0]).toMatchObject({
+      providerId: 'displaydev-self',
+      fileName: 'index.html',
+    });
+    expect(deployRequests[0]?.displayDev).toBeUndefined();
+  });
+
+  it.each([
+    { label: 'API key', change: 'token', expectedName: '' },
+    { label: 'artifact name', change: 'name', expectedName: 'Renamed preview' },
+  ] as const)('keeps saved display.dev access defaults when saving only the $label on an owned redeploy', async ({ change, expectedName }) => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const configRequest: { body?: Record<string, unknown> } = {};
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://app.display.dev/private-demo',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              displayDev: {
+                mode: 'authenticated',
+                shortId: 'owned1234',
+                visibility: 'private',
+                sharedWith: ['live@example.com'],
+                showBranding: 'hide',
+              },
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultArtifactName: '',
+            defaultVisibility: 'company',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config' && method === 'PUT') {
+        configRequest.body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        const displayDev = configRequest.body.displayDev as Record<string, unknown>;
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: change === 'token' ? 'rotated-displaydev-token' : 'saved-displaydev-token',
+          displayDev,
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const displayDevItems = await screen.findAllByRole('menuitem', { name: /Deploy to display.dev/i });
+    fireEvent.click(displayDevItems[0]!);
+    await screen.findByRole('dialog');
+
+    expect((screen.getByLabelText('Visibility') as HTMLSelectElement).value).toBe('private');
+    expect((screen.getByLabelText('Share with') as HTMLInputElement).value).toBe('live@example.com');
+    expect((screen.getByLabelText('Show branding') as HTMLSelectElement).value).toBe('hide');
+
+    if (change === 'token') {
+      fireEvent.change(screen.getByLabelText(/display\.dev API key/i), {
+        target: { value: 'rotated-displaydev-token' },
+      });
+    } else {
+      fireEvent.change(screen.getByLabelText('Name'), {
+        target: { value: expectedName },
+      });
+    }
+    fireEvent.click(screen.getByRole('button', { name: /Save/i }));
+
+    await waitFor(() => {
+      expect(configRequest.body).toBeDefined();
+    });
+    expect(configRequest.body).toMatchObject({
+      providerId: 'displaydev-self',
+      displayDev: {
+        defaultArtifactName: expectedName,
+        defaultVisibility: 'company',
+        defaultSharedWith: [],
+        defaultShowBranding: 'inherit',
+      },
+    });
+  });
+
+  it('keeps display.dev deploy available when an authenticated deployment has no current access settings', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://app.display.dev/private-demo',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              displayDev: {
+                mode: 'authenticated',
+                shortId: 'owned1234',
+                accessSettingsMissing: true,
+              },
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultVisibility: 'private',
+            defaultSharedWith: ['stale@example.com'],
+            defaultShowBranding: 'hide',
+          },
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const displayDevItems = await screen.findAllByRole('menuitem', { name: /Deploy to display.dev/i });
+    fireEvent.click(displayDevItems[0]!);
+    await screen.findByRole('dialog');
+
+    expect(await screen.findByText('Could not load deployments. Retry before publishing.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    expect(screen.getByLabelText('Visibility')).toBeInTheDocument();
+    expect(screen.getByLabelText('Share with')).toHaveValue('stale@example.com');
+    expect(screen.getByLabelText('Show branding')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Deploy to display.dev/i })).toBeEnabled();
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      '/api/projects/project-1/deploy',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
+  it('keeps display.dev available after a link retry returns incomplete authenticated metadata', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://app.display.dev/private-demo',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'link-delayed',
+              statusMessage: 'Waiting for display.dev.',
+              displayDev: {
+                mode: 'authenticated',
+                shortId: 'owned1234',
+                visibility: 'private',
+                sharedWith: ['alice@example.com'],
+                showBranding: 'hide',
+              },
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultVisibility: 'company',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/projects/project-1/deployments/displaydev-deploy/check-link' && method === 'POST') {
+        return new Response(JSON.stringify({
+          id: 'displaydev-deploy',
+          projectId: 'project-1',
+          fileName: 'index.html',
+          providerId: 'displaydev-self',
+          url: 'https://app.display.dev/private-demo',
+          deploymentCount: 1,
+          target: 'preview',
+          status: 'ready',
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned1234',
+            accessSettingsMissing: true,
+          },
+          createdAt: 1,
+          updatedAt: 3,
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }));
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Redeploy to display.dev/i }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Retry now' })[0]!);
+
+    expect(await screen.findByText('Could not load deployments. Retry before publishing.')).toBeInTheDocument();
+    expect(screen.queryByText('https://app.display.dev/private-demo')).toBeNull();
+    expect(screen.getByRole('button', { name: /Deploy to display.dev/i })).toBeEnabled();
+  });
+
+  it('clears stale display.dev state when link retry fails during access hydration', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://app.display.dev/private-demo',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'link-delayed',
+              statusMessage: 'Waiting for display.dev.',
+              displayDev: {
+                mode: 'authenticated',
+                shortId: 'owned1234',
+                visibility: 'private',
+                sharedWith: ['alice@example.com'],
+                showBranding: 'hide',
+              },
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultVisibility: 'company',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/projects/project-1/deployments/displaydev-deploy/check-link' && method === 'POST') {
+        return new Response(JSON.stringify({
+          error: {
+            code: 'UPSTREAM_UNAVAILABLE',
+            message: 'display.dev access settings unavailable',
+          },
+        }), { status: 503 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    }));
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Redeploy to display.dev/i }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Retry now' })[0]!);
+
+    expect((await screen.findAllByText('display.dev access settings unavailable')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('https://app.display.dev/private-demo')).toBeNull();
+    expect(screen.getByRole('button', { name: /Deploy to display.dev/i })).toBeEnabled();
+  });
+
+  it('sends touched display.dev access settings on an owned redeploy', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const configRequest: { body?: Record<string, unknown> } = {};
+    const deployRequests: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://app.display.dev/private-demo',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              displayDev: {
+                mode: 'authenticated',
+                shortId: 'owned1234',
+                visibility: 'company',
+                sharedWith: [],
+                showBranding: 'inherit',
+              },
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultVisibility: 'company',
+            defaultSharedWith: ['old@example.com'],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config' && method === 'PUT') {
+        configRequest.body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultVisibility: 'private',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/projects/project-1/deploy' && method === 'POST') {
+        deployRequests.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+        return new Response(JSON.stringify({
+          id: 'displaydev-deploy',
+          projectId: 'project-1',
+          fileName: 'index.html',
+          providerId: 'displaydev-self',
+          url: 'https://app.display.dev/private-demo',
+          deploymentCount: 2,
+          target: 'preview',
+          status: 'ready',
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned1234',
+            visibility: 'private',
+            sharedWith: [],
+            showBranding: 'inherit',
+          },
+          createdAt: 1,
+          updatedAt: 3,
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const displayDevItems = await screen.findAllByRole('menuitem', { name: /Redeploy to display.dev/i });
+    fireEvent.click(displayDevItems[0]!);
+    await screen.findByRole('dialog');
+    fireEvent.change(screen.getByLabelText('Visibility'), { target: { value: 'private' } });
+    const shareWithInput = await screen.findByLabelText('Share with');
+    expect((shareWithInput as HTMLInputElement).value).toBe('');
+    fireEvent.change(shareWithInput, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /Redeploy to display.dev/i }));
+
+    await waitFor(() => {
+      expect(deployRequests).toHaveLength(1);
+    });
+    expect(configRequest.body).toBeUndefined();
+    expect(deployRequests[0]?.displayDev).toEqual({
+      visibility: 'private',
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Redeploy to display.dev/i })).toBeEnabled();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Redeploy to display.dev/i }));
+
+    await waitFor(() => {
+      expect(deployRequests).toHaveLength(2);
+    });
+    expect(deployRequests[1]?.displayDev).toBeUndefined();
+  });
+
+  it('keeps the display.dev clear-recipient signal after toggling private visibility away and back', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const configRequest: { body?: Record<string, unknown> } = {};
+    const deployRequest: { body?: Record<string, unknown> } = {};
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({
+          deployments: [
+            {
+              id: 'displaydev-deploy',
+              projectId: 'project-1',
+              fileName: 'index.html',
+              providerId: 'displaydev-self',
+              url: 'https://app.display.dev/private-demo',
+              deploymentCount: 1,
+              target: 'preview',
+              status: 'ready',
+              displayDev: {
+                mode: 'authenticated',
+                shortId: 'owned1234',
+                visibility: 'private',
+                sharedWith: ['old@example.com'],
+                showBranding: 'inherit',
+              },
+              createdAt: 1,
+              updatedAt: 2,
+            },
+          ],
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultVisibility: 'private',
+            defaultSharedWith: ['old@example.com'],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config' && method === 'PUT') {
+        configRequest.body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: true,
+          tokenMask: 'saved-displaydev-token',
+          displayDev: {
+            defaultVisibility: 'private',
+            defaultSharedWith: [],
+            defaultShowBranding: 'inherit',
+          },
+        }), { status: 200 });
+      }
+      if (url === '/api/projects/project-1/deploy' && method === 'POST') {
+        deployRequest.body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        return new Response(JSON.stringify({
+          id: 'displaydev-deploy',
+          projectId: 'project-1',
+          fileName: 'index.html',
+          providerId: 'displaydev-self',
+          url: 'https://app.display.dev/private-demo',
+          deploymentCount: 2,
+          target: 'preview',
+          status: 'ready',
+          displayDev: {
+            mode: 'authenticated',
+            shortId: 'owned1234',
+            visibility: 'private',
+            sharedWith: [],
+            showBranding: 'inherit',
+          },
+          createdAt: 1,
+          updatedAt: 3,
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const displayDevItems = await screen.findAllByRole('menuitem', { name: /Redeploy to display.dev/i });
+    fireEvent.click(displayDevItems[0]!);
+    await screen.findByRole('dialog');
+    const shareWithInput = await screen.findByLabelText('Share with');
+    expect((shareWithInput as HTMLInputElement).value).toBe('old@example.com');
+    fireEvent.change(screen.getByLabelText('Visibility'), { target: { value: 'company' } });
+    expect(screen.queryByLabelText('Share with')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Visibility'), { target: { value: 'private' } });
+    const clearedShareWithInput = await screen.findByLabelText('Share with') as HTMLInputElement;
+    expect(clearedShareWithInput.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: /Redeploy to display.dev/i }));
+
+    await waitFor(() => {
+      expect(deployRequest.body).toBeDefined();
+    });
+    expect(configRequest.body).toBeUndefined();
+    expect(deployRequest.body?.displayDev).toEqual({
+      visibility: 'private',
+      sharedWith: [],
+    });
+  });
+
+  it('tracks display.dev deploy results without treating the Share menu click as an export', async () => {
+    const file = baseFile({
+      name: 'index.html',
+      path: 'index.html',
+      mime: 'text/html',
+      kind: 'html',
+      artifactManifest: {
+        version: 1,
+        kind: 'html',
+        title: 'Page',
+        entry: 'index.html',
+        renderer: 'html',
+        exports: ['html'],
+      },
+    });
+    const deployRequest: { body?: Record<string, unknown> } = {};
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      if (url === '/api/projects/project-1/deployments') {
+        return new Response(JSON.stringify({ deployments: [] }), { status: 200 });
+      }
+      if (url === '/api/deploy/config?providerId=displaydev-self') {
+        return new Response(JSON.stringify({
+          providerId: 'displaydev-self',
+          configured: false,
+          tokenMask: '',
+          apiUrl: 'https://api.display.dev',
+          target: 'preview',
+        }), { status: 200 });
+      }
+      if (url === '/api/deploy/config' && method === 'PUT') {
+        return new Response(JSON.stringify({
+          error: { code: 'UNEXPECTED_CONFIG_SAVE', message: 'anonymous display.dev deploy should not save config' },
+        }), { status: 500 });
+      }
+      if (url === '/api/projects/project-1/deploy' && method === 'POST') {
+        deployRequest.body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        return new Response(JSON.stringify({
+          id: 'displaydev-deploy',
+          projectId: 'project-1',
+          fileName: 'index.html',
+          providerId: 'displaydev-self',
+          url: 'https://public.dsp.so/demo-anon',
+          deploymentCount: 1,
+          target: 'preview',
+          status: 'ready',
+          displayDev: {
+            mode: 'anonymous',
+            shortId: 'demo-anon',
+            claimUrl: 'https://app.display.dev/claim?code=anon',
+            expiresAt: '2026-06-27T00:00:00.000Z',
+          },
+          createdAt: 1,
+          updatedAt: 2,
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <FileViewer projectId="project-1" projectKind="prototype" file={file}
+        liveHtml="<html><body><h1>Hello</h1></body></html>"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+    const displayDevItems = await screen.findAllByRole('menuitem', { name: /Deploy to display\.dev/i });
+    expect(displayDevItems).toHaveLength(1);
+    fireEvent.click(displayDevItems[0]!);
+
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+
+    const shareClickCalls = analyticsTrackMock.mock.calls.filter(([event, props]) => (
+      event === 'ui_click'
+      && (props as { area?: string }).area === 'share_option_popover'
+      && (props as { element?: string }).element === 'displaydev'
+    ));
+    expect(shareClickCalls).toHaveLength(0);
+    expect(analyticsTrackMock.mock.calls.filter(([event]) => event === 'artifact_export_result')).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /Deploy to display.dev/i }));
+
+    await waitFor(() => {
+      expect(deployRequest.body).toBeDefined();
+    });
+    expect(deployRequest.body).toMatchObject({
+      providerId: 'displaydev-self',
+      fileName: 'index.html',
+    });
+    const configSaveCalls = fetchMock.mock.calls.filter(([input, init]) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method || (input instanceof Request ? input.method : 'GET');
+      return url === '/api/deploy/config' && method === 'PUT';
+    });
+    expect(configSaveCalls).toHaveLength(0);
+    const deployResultCalls = analyticsTrackMock.mock.calls.filter(([event]) => (
+      event === 'artifact_deploy_result'
+    ));
+    expect(deployResultCalls).toHaveLength(1);
+    expect(deployResultCalls[0]?.[1]).toMatchObject({
+      area: 'deploy_modal',
+      provider: 'displaydev',
+      result: 'success',
+      saved_new_token: false,
+      first_configure: true,
+      project_id: 'project-1',
+      project_kind: 'prototype',
+    });
   });
 
   it('nudges the export button once when an artifact becomes exportable', async () => {

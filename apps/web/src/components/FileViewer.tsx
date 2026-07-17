@@ -57,6 +57,7 @@ import {
   CLOUDFLARE_PAGES_PROVIDER_ID,
   createSocialSharePayload,
   DEFAULT_DEPLOY_PROVIDER_ID,
+  DISPLAYDEV_PROVIDER_ID,
   deployProjectFile,
   fetchCloudflarePagesZones,
   fetchDeployConfig,
@@ -77,6 +78,7 @@ import {
   updateDeployConfig,
   type WebDeployConfigResponse,
   type WebCloudflarePagesDeploySelection,
+  type WebDisplayDevDeploySelection,
   type WebDeploymentInfo,
   type WebDeployProjectFileResponse,
   type WebDeployProviderId,
@@ -252,17 +254,26 @@ const IMAGE_EXPORT_FORMAT_OPTIONS: Array<{
 ];
 type DeployProviderOption = {
   id: WebDeployProviderId;
-  labelKey: 'fileViewer.vercelProvider' | 'fileViewer.cloudflarePagesProvider';
+  labelKey:
+    | 'fileViewer.vercelProvider'
+    | 'fileViewer.cloudflarePagesProvider'
+    | 'fileViewer.displayDevProvider';
   tokenLink: string;
-  tokenLinkKey: 'fileViewer.vercelTokenGetLink' | 'fileViewer.cloudflareApiTokenGetLink';
+  tokenLinkKey:
+    | 'fileViewer.vercelTokenGetLink'
+    | 'fileViewer.cloudflareApiTokenGetLink'
+    | 'fileViewer.displayDevApiKeyGetLink';
   tokenPlaceholderKey:
     | 'fileViewer.vercelTokenPlaceholder'
-    | 'fileViewer.cloudflareApiTokenPlaceholder';
-  tokenReuseHintKey: 'fileViewer.vercelTokenReuseHint' | 'fileViewer.cloudflareApiTokenReuseHint';
-  tokenRequiredKey: 'fileViewer.vercelTokenRequired' | 'fileViewer.cloudflareApiTokenRequired';
+    | 'fileViewer.cloudflareApiTokenPlaceholder'
+    | 'fileViewer.displayDevApiKeyPlaceholder';
+  tokenReuseHintKey?: 'fileViewer.vercelTokenReuseHint' | 'fileViewer.cloudflareApiTokenReuseHint';
+  tokenRequiredKey?: 'fileViewer.vercelTokenRequired' | 'fileViewer.cloudflareApiTokenRequired';
+  previewHintKey?: 'fileViewer.vercelPreviewOnly' | 'fileViewer.cloudflarePagesPreviewHint';
   tokenLabelKey:
     | 'fileViewer.vercelToken'
-    | 'fileViewer.cloudflareApiToken';
+    | 'fileViewer.cloudflareApiToken'
+    | 'fileViewer.displayDevApiKey';
   accountIdLabelKey?: 'fileViewer.cloudflareAccountId';
   accountIdHintKey?: 'fileViewer.cloudflareAccountIdHint';
 };
@@ -407,6 +418,7 @@ const DEPLOY_PROVIDER_OPTIONS: DeployProviderOption[] = [
     tokenPlaceholderKey: 'fileViewer.vercelTokenPlaceholder',
     tokenReuseHintKey: 'fileViewer.vercelTokenReuseHint',
     tokenRequiredKey: 'fileViewer.vercelTokenRequired',
+    previewHintKey: 'fileViewer.vercelPreviewOnly',
     tokenLabelKey: 'fileViewer.vercelToken',
   },
   {
@@ -417,9 +429,18 @@ const DEPLOY_PROVIDER_OPTIONS: DeployProviderOption[] = [
     tokenPlaceholderKey: 'fileViewer.cloudflareApiTokenPlaceholder',
     tokenReuseHintKey: 'fileViewer.cloudflareApiTokenReuseHint',
     tokenRequiredKey: 'fileViewer.cloudflareApiTokenRequired',
+    previewHintKey: 'fileViewer.cloudflarePagesPreviewHint',
     tokenLabelKey: 'fileViewer.cloudflareApiToken',
     accountIdLabelKey: 'fileViewer.cloudflareAccountId',
     accountIdHintKey: 'fileViewer.cloudflareAccountIdHint',
+  },
+  {
+    id: DISPLAYDEV_PROVIDER_ID,
+    labelKey: 'fileViewer.displayDevProvider',
+    tokenLink: 'https://app.display.dev/settings/api-keys',
+    tokenLinkKey: 'fileViewer.displayDevApiKeyGetLink',
+    tokenPlaceholderKey: 'fileViewer.displayDevApiKeyPlaceholder',
+    tokenLabelKey: 'fileViewer.displayDevApiKey',
   },
 ];
 
@@ -1023,6 +1044,64 @@ function pickLatestShareDeployment(
     .filter((deployment): deployment is WebDeploymentInfo =>
       Boolean(deployment && shareUrlForDeployment(deployment) && deployResultState(deployment.status) !== 'failed'))
     .sort(compareDeploymentsByNewest)[0] ?? null;
+}
+
+type DisplayDevVisibility = 'public' | 'company' | 'private';
+type DisplayDevShowBranding = 'inherit' | 'show' | 'hide';
+type DisplayDevAccessSettings = {
+  visibility: DisplayDevVisibility;
+  sharedWith: string[];
+  showBranding: DisplayDevShowBranding;
+};
+
+function initialDisplayDevDeployTouched() {
+  return {
+    name: false,
+    visibility: false,
+    sharedWith: false,
+    showBranding: false,
+  };
+}
+
+function displayDevAccessSettingsForDeployment(
+  deployment: WebDeploymentInfo | null | undefined,
+): DisplayDevAccessSettings | null {
+  if (deployment?.providerId !== DISPLAYDEV_PROVIDER_ID || deployment.displayDev?.mode !== 'authenticated') {
+    return null;
+  }
+  const displayDev = deployment.displayDev;
+  const visibility = 'visibility' in displayDev ? displayDev.visibility : undefined;
+  const sharedWithValue = 'sharedWith' in displayDev ? displayDev.sharedWith : undefined;
+  const showBranding = 'showBranding' in displayDev ? displayDev.showBranding : undefined;
+  if (
+    !isDisplayDevVisibility(visibility) ||
+    !Array.isArray(sharedWithValue) ||
+    !isDisplayDevShowBranding(showBranding)
+  ) {
+    return null;
+  }
+  const sharedWith = sharedWithValue.map((item) => item.trim()).filter(Boolean);
+  return {
+    visibility,
+    sharedWith,
+    showBranding,
+  };
+}
+
+function displayDevAuthenticatedDeploymentMissingAccessSettings(
+  deployment: WebDeploymentInfo | null | undefined,
+): boolean {
+  return deployment?.providerId === DISPLAYDEV_PROVIDER_ID &&
+    deployment.displayDev?.mode === 'authenticated' &&
+    !displayDevAccessSettingsForDeployment(deployment);
+}
+
+function isDisplayDevVisibility(value: unknown): value is DisplayDevVisibility {
+  return value === 'public' || value === 'company' || value === 'private';
+}
+
+function isDisplayDevShowBranding(value: unknown): value is DisplayDevShowBranding {
+  return value === 'inherit' || value === 'show' || value === 'hide';
 }
 
 function manualEditFloatingPanelStyle(
@@ -6195,9 +6274,12 @@ function HtmlViewer({
   const [deployPhase, setDeployPhase] = useState<'idle' | 'deploying' | 'preparing-link'>('idle');
   const [savingDeployConfig, setSavingDeployConfig] = useState(false);
   const [deployError, setDeployError] = useState<string | null>(null);
+  const [deployProviderLoadError, setDeployProviderLoadError] = useState<string | null>(null);
   const [deployResult, setDeployResult] = useState<WebDeployProjectFileResponse | null>(null);
   const [copiedDeployLink, setCopiedDeployLink] = useState<string | null>(null);
   const [deployProviderId, setDeployProviderId] = useState<WebDeployProviderId>(DEFAULT_DEPLOY_PROVIDER_ID);
+  const deploymentsLoadFailedMessage = t('fileViewer.deploymentsLoadFailed');
+  const [deployProviderLoading, setDeployProviderLoading] = useState(false);
   const [projectSocialShare, setProjectSocialShare] = useState<SocialShareResponse | null>(null);
   const [deployToken, setDeployToken] = useState('');
   const [teamId, setTeamId] = useState('');
@@ -6208,7 +6290,13 @@ function HtmlViewer({
   const [cloudflareZonesError, setCloudflareZonesError] = useState<string | null>(null);
   const [cloudflareZoneId, setCloudflareZoneId] = useState('');
   const [cloudflareDomainPrefix, setCloudflareDomainPrefix] = useState('');
+  const [displayDevArtifactName, setDisplayDevArtifactName] = useState('');
+  const [displayDevVisibility, setDisplayDevVisibility] = useState<DisplayDevVisibility>('company');
+  const [displayDevSharedWith, setDisplayDevSharedWith] = useState('');
+  const [displayDevShowBranding, setDisplayDevShowBranding] = useState<DisplayDevShowBranding>('inherit');
+  const [displayDevDeployTouched, setDisplayDevDeployTouched] = useState(initialDisplayDevDeployTouched);
   const deployProviderLoadSeqRef = useRef(0);
+  const deployProviderLoadingRef = useRef(false);
   const deployTokenInputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     if (!deployModalOpen) return;
@@ -6629,18 +6717,48 @@ function HtmlViewer({
     const next: Partial<Record<WebDeployProviderId, WebDeploymentInfo>> = {};
     for (const option of DEPLOY_PROVIDER_OPTIONS) {
       const deploymentForProvider = items
-        .filter((item) => item.fileName === file.name && item.providerId === option.id && item.url?.trim())
+        .filter((item) =>
+          item.fileName === file.name &&
+          item.providerId === option.id &&
+          item.url?.trim() &&
+          !displayDevAuthenticatedDeploymentMissingAccessSettings(item))
         .sort(compareDeploymentsByNewest)[0];
       if (deploymentForProvider) next[option.id] = deploymentForProvider;
     }
     return next;
   }
 
+  function deploymentMapForCurrentFileFromMap(
+    items: Partial<Record<WebDeployProviderId, WebDeploymentInfo>>,
+  ) {
+    return deploymentMapForCurrentFile(Object.values(items).filter(Boolean));
+  }
+
+  function clearDisplayDevDeploymentState(message?: string) {
+    setDeploymentsByProvider((current) => {
+      const next = { ...current };
+      delete next[DISPLAYDEV_PROVIDER_ID];
+      return next;
+    });
+    setDeployment((current) => current?.providerId === DISPLAYDEV_PROVIDER_ID ? null : current);
+    setDeployResult((current) => current?.providerId === DISPLAYDEV_PROVIDER_ID ? null : current);
+    if (message) setDeployProviderLoadError(message);
+  }
+
+  function displayDevDeploymentMissingAccessSettingsForCurrentFile(items: WebDeploymentInfo[]) {
+    return items.some((item) => (
+      item.fileName === file.name &&
+      displayDevAuthenticatedDeploymentMissingAccessSettings(item)
+    ));
+  }
+
   function syncDeployFormFromConfig(
     providerId: WebDeployProviderId,
     config: WebDeployConfigResponse | null,
+    currentDeployment: WebDeploymentInfo | null = null,
   ) {
     const matchingConfig = config?.providerId === providerId ? config : null;
+    const displayDevAccessSettings = displayDevAccessSettingsForDeployment(currentDeployment);
     setDeployProviderId(providerId);
     setDeployConfig(matchingConfig);
     setDeployToken(matchingConfig?.tokenMask || '');
@@ -6649,6 +6767,11 @@ function HtmlViewer({
     setCloudflareAccountId(matchingConfig?.accountId || '');
     setCloudflareZoneId(matchingConfig?.cloudflarePages?.lastZoneId || '');
     setCloudflareDomainPrefix(matchingConfig?.cloudflarePages?.lastDomainPrefix || '');
+    setDisplayDevArtifactName(matchingConfig?.displayDev?.defaultArtifactName || '');
+    setDisplayDevVisibility(displayDevAccessSettings?.visibility || matchingConfig?.displayDev?.defaultVisibility || 'company');
+    setDisplayDevSharedWith((displayDevAccessSettings?.sharedWith || matchingConfig?.displayDev?.defaultSharedWith || []).join(', '));
+    setDisplayDevShowBranding(displayDevAccessSettings?.showBranding || matchingConfig?.displayDev?.defaultShowBranding || 'inherit');
+    setDisplayDevDeployTouched(initialDisplayDevDeployTouched());
   }
 
   function cloudflareConfigHintsFromForm() {
@@ -6675,6 +6798,31 @@ function HtmlViewer({
         cloudflarePages: cloudflareConfigHintsFromForm(),
       };
     }
+    if (providerId === DISPLAYDEV_PROVIDER_ID) {
+      const shouldClearToken = Boolean(deployConfig?.tokenMask) && !token;
+      const currentDeployment = deployResult || deployment;
+      const isAuthenticatedUpdate =
+        currentDeployment?.providerId === DISPLAYDEV_PROVIDER_ID &&
+        currentDeployment.displayDev?.mode === 'authenticated';
+      const existingDisplayDev = deployConfig?.displayDev;
+      return {
+        providerId,
+        token,
+        ...(shouldClearToken ? { clearToken: true } : {}),
+        displayDev: {
+          defaultArtifactName: displayDevArtifactName.trim(),
+          defaultVisibility: isAuthenticatedUpdate
+            ? existingDisplayDev?.defaultVisibility || 'company'
+            : displayDevVisibility,
+          defaultSharedWith: isAuthenticatedUpdate
+            ? existingDisplayDev?.defaultSharedWith || []
+            : displayDevDefaultSharedWithFromForm(),
+          defaultShowBranding: isAuthenticatedUpdate
+            ? existingDisplayDev?.defaultShowBranding || 'inherit'
+            : displayDevShowBranding,
+        },
+      };
+    }
     return {
       providerId,
       token,
@@ -6683,33 +6831,116 @@ function HtmlViewer({
     };
   }
 
+  function displayDevSharedWithFromForm() {
+    return displayDevSharedWith
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  function displayDevDefaultSharedWithFromForm() {
+    return displayDevVisibility === 'private' ? displayDevSharedWithFromForm() : [];
+  }
+
+  function displayDevDefaultsChanged() {
+    if (deployProviderId !== DISPLAYDEV_PROVIDER_ID) return false;
+    const config = deployConfig?.displayDev;
+    const currentDeployment = deployResult || deployment;
+    const isAuthenticatedUpdate =
+      currentDeployment?.providerId === DISPLAYDEV_PROVIDER_ID &&
+      currentDeployment.displayDev?.mode === 'authenticated';
+    if (isAuthenticatedUpdate) {
+      return displayDevDeployTouched.name && displayDevArtifactName.trim() !== (config?.defaultArtifactName || '');
+    }
+    const sharedWith = displayDevDefaultSharedWithFromForm();
+    const configSharedWith = config?.defaultSharedWith || [];
+    const comparesSharedWith = displayDevVisibility === 'private' || config?.defaultVisibility === 'private';
+    return (
+      displayDevArtifactName.trim() !== (config?.defaultArtifactName || '') ||
+      displayDevVisibility !== (config?.defaultVisibility || 'company') ||
+      displayDevShowBranding !== (config?.defaultShowBranding || 'inherit') ||
+      (comparesSharedWith && (
+        sharedWith.length !== configSharedWith.length ||
+        sharedWith.some((item, index) => item !== configSharedWith[index])
+      ))
+    );
+  }
+
   async function loadDeployProvider(
     providerId: WebDeployProviderId,
     options?: { fallbackToExisting?: boolean },
   ) {
     const requestSeq = ++deployProviderLoadSeqRef.current;
+    deployProviderLoadingRef.current = true;
+    setDeployProviderLoading(true);
     setDeployProviderId(providerId);
-    const deployments = await fetchProjectDeployments(projectId);
-    const nextDeploymentsByProvider = deploymentMapForCurrentFile(deployments);
-    const exactDeployment = nextDeploymentsByProvider[providerId] ?? null;
-    const fallbackDeployment = options?.fallbackToExisting
-      ? Object.values(nextDeploymentsByProvider)[0] ?? null
-      : null;
-    const currentDeployment = exactDeployment ?? fallbackDeployment;
-    // Use the explicit providerId for config/form so a fallback deployment from
-    // another provider only fills the existing-URL display, never the form/credentials.
-    const config = await fetchDeployConfig(providerId);
-    if (requestSeq !== deployProviderLoadSeqRef.current) {
+    setDeployProviderLoadError(null);
+    try {
+      const config = await fetchDeployConfig(providerId);
+      let deploymentsLoadError: unknown = null;
+      let nextDeploymentsByProvider: Partial<Record<WebDeployProviderId, WebDeploymentInfo>> = {};
+      let displayDevMissingAccessSettings = false;
+      try {
+        const deployments = await fetchProjectDeployments(projectId);
+        displayDevMissingAccessSettings = displayDevDeploymentMissingAccessSettingsForCurrentFile(deployments);
+        nextDeploymentsByProvider = deploymentMapForCurrentFile(deployments);
+      } catch (err) {
+        deploymentsLoadError = err;
+      }
+      const exactDeployment = nextDeploymentsByProvider[providerId] ?? null;
+      const fallbackDeployment = options?.fallbackToExisting && providerId !== DISPLAYDEV_PROVIDER_ID
+        ? Object.values(nextDeploymentsByProvider)[0] ?? null
+        : null;
+      const currentDeployment = exactDeployment ?? fallbackDeployment;
+      if (
+        providerId === DISPLAYDEV_PROVIDER_ID &&
+        displayDevMissingAccessSettings
+      ) {
+        deploymentsLoadError = new Error(deploymentsLoadFailedMessage);
+      }
+      // Use the explicit providerId for config/form so a fallback deployment from
+      // another provider only fills the existing-URL display, never the form/credentials.
+      if (requestSeq !== deployProviderLoadSeqRef.current) {
+        return { config: null, currentDeployment: null };
+      }
+      syncDeployFormFromConfig(providerId, config, currentDeployment ?? null);
+      if (deploymentsLoadError) {
+        if (providerId === DISPLAYDEV_PROVIDER_ID) {
+          clearDisplayDevDeploymentState(
+            deploymentsLoadError instanceof Error
+              ? deploymentsLoadError.message
+              : deploymentsLoadFailedMessage,
+          );
+        } else {
+          const preservedDeployments = deploymentMapForCurrentFileFromMap(deploymentsByProvider);
+          const preservedDeployment = preservedDeployments[providerId] ?? null;
+          setDeploymentsByProvider(preservedDeployments);
+          setDeployment(preservedDeployment);
+          setDeployResult(preservedDeployment);
+        }
+      } else {
+        setDeploymentsByProvider(nextDeploymentsByProvider);
+        setDeployment(currentDeployment ?? null);
+        setDeployResult(currentDeployment ?? null);
+      }
+      if (providerId === CLOUDFLARE_PAGES_PROVIDER_ID && config?.configured) {
+        void loadCloudflareZones(config, { requestSeq });
+      }
+      return { config, currentDeployment };
+    } catch (err) {
+      if (requestSeq === deployProviderLoadSeqRef.current) {
+        setDeployProviderLoadError(err instanceof Error ? err.message : deploymentsLoadFailedMessage);
+        setDeploymentsByProvider({});
+        setDeployment(null);
+        setDeployResult(null);
+      }
       return { config: null, currentDeployment: null };
+    } finally {
+      if (requestSeq === deployProviderLoadSeqRef.current) {
+        deployProviderLoadingRef.current = false;
+        setDeployProviderLoading(false);
+      }
     }
-    syncDeployFormFromConfig(providerId, config);
-    setDeploymentsByProvider(nextDeploymentsByProvider);
-    setDeployment(currentDeployment ?? null);
-    setDeployResult(currentDeployment ?? null);
-    if (providerId === CLOUDFLARE_PAGES_PROVIDER_ID && config?.configured) {
-      void loadCloudflareZones(config, { requestSeq });
-    }
-    return { config, currentDeployment };
   }
 
   async function loadCloudflareZones(
@@ -6934,22 +7165,43 @@ function HtmlViewer({
 
   useEffect(() => {
     let cancelled = false;
-    setDeployResult(null);
+    const requestSeq = deployProviderLoadSeqRef.current;
+    const currentFileDeployments = deploymentMapForCurrentFileFromMap(deploymentsByProvider);
+    const currentDeployment = currentFileDeployments[deployProviderId] ?? null;
+    setDeploymentsByProvider(currentFileDeployments);
+    setDeployment(currentDeployment);
+    setDeployResult(currentDeployment);
     setDeployError(null);
+    setDeployProviderLoadError(null);
     setCopiedDeployLink(null);
     setDeployPhase('idle');
+    if (deployProviderLoadingRef.current) {
+      return () => {
+        cancelled = true;
+      };
+    }
     void fetchProjectDeployments(projectId).then((items) => {
-      if (cancelled) return;
+      if (cancelled || requestSeq !== deployProviderLoadSeqRef.current || deployProviderLoadingRef.current) return;
+      const displayDevMissingAccessSettings = displayDevDeploymentMissingAccessSettingsForCurrentFile(items);
       const nextDeploymentsByProvider = deploymentMapForCurrentFile(items);
       const current = nextDeploymentsByProvider[deployProviderId] ?? null;
+      if (deployProviderId === DISPLAYDEV_PROVIDER_ID && displayDevMissingAccessSettings) {
+        clearDisplayDevDeploymentState(deploymentsLoadFailedMessage);
+        return;
+      }
       setDeploymentsByProvider(nextDeploymentsByProvider);
       setDeployment(current ?? null);
       setDeployResult(current ?? null);
+    }).catch((err) => {
+      if (cancelled || requestSeq !== deployProviderLoadSeqRef.current || deployProviderLoadingRef.current) return;
+      if (deployProviderId === DISPLAYDEV_PROVIDER_ID) {
+        clearDisplayDevDeploymentState(err instanceof Error ? err.message : deploymentsLoadFailedMessage);
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [projectId, file.name, deployProviderId]);
+  }, [projectId, file.name, deployProviderId, deploymentsLoadFailedMessage]);
 
   const routingHtmlSource = source ?? routingSource ?? lastGoodSourceForRoutingRef.current;
   const passiveLargeHtmlPreview = shouldDeferPassivePreviewSource && source === null;
@@ -9481,10 +9733,11 @@ function HtmlViewer({
     setDeployModalOpen(true);
     setDeployModalIntent(intent);
     setDeployError(null);
+    setDeployProviderLoadError(null);
     setDeployActionToast(null);
     setCopiedDeployLink(null);
     setDeployPhase('idle');
-    await loadDeployProvider(nextProviderId, { fallbackToExisting: true });
+    await loadDeployProvider(nextProviderId, { fallbackToExisting: intent === 'social-share' });
   }
 
   async function openSocialShareFlow() {
@@ -9497,13 +9750,19 @@ function HtmlViewer({
   async function changeDeployProvider(nextProviderId: WebDeployProviderId) {
     if (nextProviderId === deployProviderId) return;
     setDeployError(null);
+    setDeployProviderLoadError(null);
     setDeployPhase('idle');
     await loadDeployProvider(nextProviderId);
   }
 
   async function saveDeployConfig() {
+    if (deployProviderLoadingRef.current) return null;
+    const hadDisplayDevLoadWarning = deployProviderId === DISPLAYDEV_PROVIDER_ID && Boolean(deployProviderLoadError);
     setSavingDeployConfig(true);
     setDeployError(null);
+    if (!hadDisplayDevLoadWarning) {
+      setDeployProviderLoadError(null);
+    }
     setDeployActionToast(null);
     try {
       if (deployProviderId === CLOUDFLARE_PAGES_PROVIDER_ID) {
@@ -9520,7 +9779,37 @@ function HtmlViewer({
       if (!config || config.providerId !== deployProviderId) {
         throw new Error(t('fileViewer.deployProviderConfigSaveFailed', { provider: deployProviderLabel }));
       }
-      syncDeployFormFromConfig(deployProviderId, config);
+      syncDeployFormFromConfig(deployProviderId, config, deployResult || deployment);
+      const shouldReloadDisplayDevDeployments =
+        deployProviderId === DISPLAYDEV_PROVIDER_ID &&
+        (hadDisplayDevLoadWarning || (deployToken.trim() && deployToken.trim() !== deployConfig?.tokenMask));
+      if (shouldReloadDisplayDevDeployments) {
+        try {
+          const items = await fetchProjectDeployments(projectId);
+          const displayDevMissingAccessSettings = displayDevDeploymentMissingAccessSettingsForCurrentFile(items);
+          const nextDeploymentsByProvider = deploymentMapForCurrentFile(items);
+          const current = nextDeploymentsByProvider[DISPLAYDEV_PROVIDER_ID] ?? null;
+          if (displayDevMissingAccessSettings) {
+            delete nextDeploymentsByProvider[DISPLAYDEV_PROVIDER_ID];
+            setDeploymentsByProvider(nextDeploymentsByProvider);
+            setDeployment(null);
+            setDeployResult(null);
+            setDeployProviderLoadError(deploymentsLoadFailedMessage);
+          } else {
+            setDeploymentsByProvider(nextDeploymentsByProvider);
+            setDeployment(current);
+            setDeployResult(current);
+            setDeployProviderLoadError(null);
+          }
+        } catch (err) {
+          const preservedDeployments = deploymentMapForCurrentFileFromMap(deploymentsByProvider);
+          delete preservedDeployments[DISPLAYDEV_PROVIDER_ID];
+          setDeploymentsByProvider(preservedDeployments);
+          setDeployment(null);
+          setDeployResult(null);
+          setDeployProviderLoadError(err instanceof Error ? err.message : deploymentsLoadFailedMessage);
+        }
+      }
       if (deployProviderId === CLOUDFLARE_PAGES_PROVIDER_ID) {
         await loadCloudflareZones(config);
       }
@@ -9551,10 +9840,40 @@ function HtmlViewer({
     };
   }
 
+  function buildDisplayDevDeploySelection(): WebDisplayDevDeploySelection | undefined {
+    if (deployProviderId !== DISPLAYDEV_PROVIDER_ID) return undefined;
+    const currentDeployment = deployResult || deployment;
+    const isAuthenticatedUpdate =
+      currentDeployment?.providerId === DISPLAYDEV_PROVIDER_ID &&
+      currentDeployment.displayDev?.mode === 'authenticated';
+    const name = displayDevArtifactName.trim();
+    const sharedWith = displayDevSharedWithFromForm();
+    if (!isAuthenticatedUpdate) {
+      const selection: WebDisplayDevDeploySelection = {
+        name,
+        visibility: displayDevVisibility,
+        showBranding: displayDevShowBranding,
+      };
+      if (displayDevVisibility === 'private') selection.sharedWith = sharedWith;
+      return selection;
+    }
+    const selection: WebDisplayDevDeploySelection = {};
+    if (displayDevDeployTouched.name && name) selection.name = name;
+    if (displayDevDeployTouched.visibility) {
+      selection.visibility = displayDevVisibility;
+      if (displayDevVisibility !== 'private') selection.sharedWith = [];
+    }
+    if (displayDevVisibility === 'private' && displayDevDeployTouched.sharedWith) selection.sharedWith = sharedWith;
+    if (displayDevDeployTouched.showBranding) selection.showBranding = displayDevShowBranding;
+    return Object.keys(selection).length > 0 ? selection : undefined;
+  }
+
   async function deployToSelectedProvider() {
+    if (deployProviderLoadingRef.current) return;
     setDeploying(true);
     setDeployPhase('deploying');
     setDeployError(null);
+    setDeployProviderLoadError(null);
     setDeployActionToast(null);
     setCopiedDeployLink(null);
     // Real-deploy analytics: report success only after the provider actually
@@ -9562,7 +9881,11 @@ function HtmlViewer({
     // distinct from the share-popover "opened" signal (artifact_export_result).
     const deployStarted = performance.now();
     const providerForTracking: TrackingDeployProvider =
-      deployProviderId === CLOUDFLARE_PAGES_PROVIDER_ID ? 'cloudflare_pages' : 'vercel';
+      deployProviderId === DISPLAYDEV_PROVIDER_ID
+        ? 'displaydev'
+        : deployProviderId === CLOUDFLARE_PAGES_PROVIDER_ID
+          ? 'cloudflare_pages'
+          : 'vercel';
     const firstConfigure = !deployConfig?.configured;
     let savedNewToken = false;
     const fireDeployResult = (
@@ -9586,22 +9909,31 @@ function HtmlViewer({
     };
     try {
       const cloudflarePagesSelection = buildCloudflarePagesDeploySelection();
+      const displayDevSelection = buildDisplayDevDeploySelection();
       const typedToken = deployToken.trim();
-      const hasNewToken = typedToken && typedToken !== deployConfig?.tokenMask;
+      const hasNewToken = Boolean(typedToken && typedToken !== deployConfig?.tokenMask);
       savedNewToken = Boolean(hasNewToken);
+      const clearsDisplayDevToken =
+        deployProviderId === DISPLAYDEV_PROVIDER_ID &&
+        Boolean(deployConfig?.tokenMask) &&
+        !typedToken;
       const cloudflareHints = cloudflareConfigHintsFromForm();
       const cloudflareHintsChanged = deployProviderId === CLOUDFLARE_PAGES_PROVIDER_ID && Boolean(
         cloudflareHints?.lastZoneId !== deployConfig?.cloudflarePages?.lastZoneId ||
         cloudflareHints?.lastZoneName !== deployConfig?.cloudflarePages?.lastZoneName ||
         cloudflareHints?.lastDomainPrefix !== deployConfig?.cloudflarePages?.lastDomainPrefix,
       );
+      const displayDevConfigChanged = displayDevDefaultsChanged();
+      const providerRequiresConfiguredCredentials = deployProviderId !== DISPLAYDEV_PROVIDER_ID;
       const needsConfigSave =
         hasNewToken ||
+        clearsDisplayDevToken ||
+        displayDevConfigChanged ||
         teamId.trim() !== (deployConfig?.teamId || '') ||
         teamSlug.trim() !== (deployConfig?.teamSlug || '') ||
         cloudflareAccountId.trim() !== (deployConfig?.accountId || '') ||
         cloudflareHintsChanged ||
-        !deployConfig?.configured;
+        (providerRequiresConfiguredCredentials && !deployConfig?.configured);
       if (needsConfigSave) {
         const nextConfig = await saveDeployConfig();
         if (!nextConfig) {
@@ -9610,20 +9942,43 @@ function HtmlViewer({
           fireDeployResult('failed', 'CONFIG_REQUIRED');
           return;
         }
-        if (!nextConfig?.configured) {
+        if (providerRequiresConfiguredCredentials && !nextConfig?.configured) {
           const option = getDeployProviderOption(deployProviderId);
-          throw new Error(t(option.tokenRequiredKey, { provider: t(option.labelKey) }));
+          const label = t(option.labelKey);
+          throw new Error(
+            option.tokenRequiredKey
+              ? t(option.tokenRequiredKey, { provider: label })
+              : t('fileViewer.deployProviderConfigSaveFailed', { provider: label }),
+          );
         }
       }
       setDeployPhase('preparing-link');
-      const next = await deployProjectFile(projectId, file.name, deployProviderId, cloudflarePagesSelection);
+      const next = await deployProjectFile(projectId, file.name, deployProviderId, cloudflarePagesSelection, displayDevSelection);
+      if (
+        deployProviderId === DISPLAYDEV_PROVIDER_ID &&
+        displayDevAuthenticatedDeploymentMissingAccessSettings(next)
+      ) {
+        clearDisplayDevDeploymentState(deploymentsLoadFailedMessage);
+        fireDeployResult('success');
+        return;
+      }
+      const deploySucceeded = deployResultState(next.status) !== 'failed';
+      if (deployProviderId === DISPLAYDEV_PROVIDER_ID && deploySucceeded) {
+        const displayDevAccessSettings = displayDevAccessSettingsForDeployment(next);
+        if (displayDevAccessSettings) {
+          setDisplayDevVisibility(displayDevAccessSettings.visibility);
+          setDisplayDevSharedWith(displayDevAccessSettings.sharedWith.join(', '));
+          setDisplayDevShowBranding(displayDevAccessSettings.showBranding);
+        }
+        setDisplayDevDeployTouched(initialDisplayDevDeployTouched());
+      }
       setDeploymentsByProvider((current) => ({
         ...current,
         [next.providerId]: next,
       }));
       setDeployment(next);
       setDeployResult(next);
-      if (deployResultState(next.status) !== 'failed') {
+      if (deploySucceeded) {
         fireDeployResult('success');
         setDeploySavedToast({
           message: t('fileViewer.deploySuccessToast'),
@@ -9637,15 +9992,20 @@ function HtmlViewer({
       }
     } catch (err) {
       const option = getDeployProviderOption(deployProviderId);
+      const label = t(option.labelKey);
       const message = err instanceof Error
         ? err.message
-        : t('fileViewer.deployProviderFailed', { provider: t(option.labelKey) });
-      const tokenRequired =
-        message === t(option.tokenRequiredKey, { provider: t(option.labelKey) });
+        : t('fileViewer.deployProviderFailed', { provider: label });
+      const tokenRequired = option.tokenRequiredKey
+        ? message === t(option.tokenRequiredKey, { provider: label })
+        : false;
       if (tokenRequired) {
         setDeployActionToast(message);
         deployTokenInputRef.current?.focus();
       } else {
+        if (deployProviderId === DISPLAYDEV_PROVIDER_ID) {
+          clearDisplayDevDeploymentState(message);
+        }
         setDeployError(message);
       }
       fireDeployResult(
@@ -9665,6 +10025,13 @@ function HtmlViewer({
     setDeployPhase('preparing-link');
     try {
       const next = await checkDeploymentLink(projectId, current.id);
+      if (
+        deployProviderId === DISPLAYDEV_PROVIDER_ID &&
+        displayDevAuthenticatedDeploymentMissingAccessSettings(next)
+      ) {
+        clearDisplayDevDeploymentState(deploymentsLoadFailedMessage);
+        return;
+      }
       setDeploymentsByProvider((items) => ({
         ...items,
         [next.providerId]: next,
@@ -9672,7 +10039,11 @@ function HtmlViewer({
       setDeployment(next);
       setDeployResult(next);
     } catch (err) {
-      setDeployError(err instanceof Error ? err.message : t('fileViewer.deployFailed'));
+      const message = err instanceof Error ? err.message : t('fileViewer.deployFailed');
+      if (deployProviderId === DISPLAYDEV_PROVIDER_ID) {
+        clearDisplayDevDeploymentState(message);
+      }
+      setDeployError(message);
     } finally {
       setDeployPhase('idle');
     }
@@ -10601,23 +10972,58 @@ function HtmlViewer({
       clearBoardComposer();
     }
   }, [activePreviewCommentId, boardMode, effectiveDeck, slideState?.active, visibleSideComments]);
-  const activeDeployment = deployResult || deployment;
+  const rawActiveDeployment = deployResult || deployment;
+  const activeDeployment = rawActiveDeployment?.providerId === deployProviderId ? rawActiveDeployment : null;
   const activeDeployedUrl = activeDeployment?.url?.trim() || '';
   const activeDeploymentDelayed = activeDeployment?.status === 'link-delayed';
   const activeDeploymentProtected = activeDeployment?.status === 'protected';
   const activeCloudflarePages = activeDeployment?.providerId === CLOUDFLARE_PAGES_PROVIDER_ID
     ? activeDeployment.cloudflarePages
     : undefined;
+  const activeDisplayDev = activeDeployment?.providerId === DISPLAYDEV_PROVIDER_ID
+    ? activeDeployment.displayDev
+    : undefined;
+  const displayDevProviderLoadWarning = deployProviderId === DISPLAYDEV_PROVIDER_ID && Boolean(deployProviderLoadError);
+  const hasDisplayDevApiKey = deployProviderId === DISPLAYDEV_PROVIDER_ID && Boolean(deployToken.trim());
+  const displayDevApiKeyHint = hasDisplayDevApiKey
+    ? t('fileViewer.displayDevApiKeyClearHint')
+    : t('fileViewer.displayDevApiKeyBlankHint');
+  const displayDevDeployHint = (() => {
+    if (deployProviderId !== DISPLAYDEV_PROVIDER_ID) return '';
+    if (activeDisplayDev?.mode === 'authenticated') {
+      return t('fileViewer.displayDevDeployOwnedHint');
+    }
+    if (activeDisplayDev?.mode === 'anonymous' && hasDisplayDevApiKey) {
+      return t('fileViewer.displayDevDeployAnonymousWithKeyHint');
+    }
+    if (hasDisplayDevApiKey) {
+      return t('fileViewer.displayDevDeployAuthenticatedCreateHint');
+    }
+    return '';
+  })();
+  const shouldShowDisplayDevClaimUrl =
+    activeDisplayDev?.mode === 'anonymous' &&
+    Boolean(activeDisplayDev.claimUrl);
   const activeCloudflareCustomDomain = activeCloudflarePages?.customDomain;
   const deployProvider = getDeployProviderOption(deployProviderId);
+  const deployHint = deployProviderId === DISPLAYDEV_PROVIDER_ID
+    ? displayDevDeployHint
+    : deployProvider.previewHintKey
+      ? t(deployProvider.previewHintKey)
+      : '';
   const deployProviderLabel = t(deployProvider.labelKey);
+  const displayDevArtifactNamePlaceholder = activeDisplayDev?.mode === 'authenticated'
+    ? t('fileViewer.displayDevArtifactNameAuthenticatedPlaceholder')
+    : t('fileViewer.displayDevArtifactNamePlaceholder');
   const selectedCloudflareZone = cloudflareZones.find((zone) => zone.id === cloudflareZoneId) ?? null;
   const normalizedCloudflarePrefix = normalizeCloudflareDomainPrefixInput(cloudflareDomainPrefix);
   const cloudflareHostnamePreview =
     selectedCloudflareZone && normalizedCloudflarePrefix
       ? `${normalizedCloudflarePrefix}.${selectedCloudflareZone.name}`
       : '';
-  const deployResultCards: DeployResultCard[] = activeCloudflarePages
+  const deployResultCards: DeployResultCard[] = displayDevProviderLoadWarning
+    ? []
+    : activeCloudflarePages
     ? (() => {
         const cards: DeployResultCard[] = [];
         const pagesDevUrl = activeCloudflarePages.pagesDev?.url || activeDeployedUrl;
@@ -10644,35 +11050,60 @@ function HtmlViewer({
         return cards;
       })()
     : activeDeployedUrl
-      ? [{
-          id: 'default',
-          label: activeDeploymentProtected
-            ? t('fileViewer.deployLinkProtectedLabel')
-            : activeDeploymentDelayed
-              ? t('fileViewer.deployLinkPreparingLabel')
-              : t('fileViewer.deployResultLabel'),
-          url: activeDeployedUrl,
-          status: activeDeployment?.status || 'ready',
-          message: activeDeploymentProtected
-            ? t('fileViewer.deployLinkProtected')
-            : activeDeploymentDelayed
-              ? t('fileViewer.deployLinkDelayed')
-              : activeDeployment?.statusMessage,
-        }]
+      ? [
+          {
+            id: 'default',
+            label: activeDeploymentProtected
+              ? t('fileViewer.deployLinkProtectedLabel')
+              : activeDeploymentDelayed
+                ? t('fileViewer.deployLinkPreparingLabel')
+                : t('fileViewer.deployResultLabel'),
+            url: activeDeployedUrl,
+            status: activeDeployment?.status || 'ready',
+            message: activeDeploymentProtected
+              ? t('fileViewer.deployLinkProtected')
+              : activeDeploymentDelayed
+                ? t('fileViewer.deployLinkDelayed')
+                : activeDeployment?.statusMessage,
+          },
+          ...(shouldShowDisplayDevClaimUrl && activeDisplayDev?.claimUrl
+            ? [{
+                id: 'displaydev-claim',
+                label: t('fileViewer.displayDevClaimUrlLabel'),
+                url: activeDisplayDev.claimUrl,
+                status: 'ready',
+                message: activeDisplayDev.expiresAt
+                  ? t('fileViewer.displayDevClaimUrlExpiresMessage', {
+                      date: new Date(activeDisplayDev.expiresAt).toLocaleDateString(),
+                    })
+                  : t('fileViewer.displayDevClaimUrlMessage'),
+              }]
+            : []),
+        ]
       : [];
   const deployActionLabelFor = (providerId: WebDeployProviderId) => {
     const option = getDeployProviderOption(providerId);
-    const label = t(option.labelKey);
     const hasActiveDeploymentForProvider = Boolean(deploymentsByProvider[providerId]?.url?.trim());
+    if (providerId === DISPLAYDEV_PROVIDER_ID) {
+      return hasActiveDeploymentForProvider
+        ? t('fileViewer.redeployToDisplayDev')
+        : t('fileViewer.deployToDisplayDev');
+    }
+    const label = t(option.labelKey);
     return hasActiveDeploymentForProvider
       ? t('fileViewer.redeployToProvider', { provider: label })
       : t('fileViewer.deployToProvider', { provider: label });
   };
+  const shareCandidateDeployments =
+    deployModalOpen && deployModalIntent !== 'social-share'
+      ? { [deployProviderId]: deploymentsByProvider[deployProviderId] }
+      : deploymentsByProvider;
   const deployedEntries = DEPLOY_PROVIDER_OPTIONS
-    .map((option) => deploymentsByProvider[option.id])
+    .map((option) => shareCandidateDeployments[option.id])
     .filter((item): item is WebDeploymentInfo => Boolean(item?.url?.trim()));
   const shareableDeploymentUrl =
-    DEPLOY_PROVIDER_OPTIONS.map((option) => deploymentsByProvider[option.id])
+    DEPLOY_PROVIDER_OPTIONS
+      .map((option) => shareCandidateDeployments[option.id])
       .map((item) => publicShareUrlForDeployment(item))
       .find(Boolean) ?? '';
   const socialShareBlockedDeployment =
@@ -10795,18 +11226,26 @@ function HtmlViewer({
     : deployProviderLabel;
   const deployModalTitle = isSocialShareDeployModal
     ? t('socialShare.publishPageTitle')
-    : t('fileViewer.deployToProvider', { provider: deployProviderLabel });
+    : deployProviderId === DISPLAYDEV_PROVIDER_ID
+      ? t('fileViewer.deployToDisplayDev')
+      : t('fileViewer.deployToProvider', { provider: deployProviderLabel });
   const deployModalSubtitle = isSocialShareDeployModal
     ? t('socialShare.publishPageSubtitle')
-    : t('fileViewer.deployModalSubtitle');
+    : deployProviderId === DISPLAYDEV_PROVIDER_ID
+      ? t('fileViewer.displayDevDeploySubtitle')
+      : t('fileViewer.deployModalSubtitle');
   const deployButtonLabel =
     deployPhase === 'deploying'
-      ? t('fileViewer.deployingToProvider', { provider: deployProviderLabel })
+      ? deployProviderId === DISPLAYDEV_PROVIDER_ID
+        ? t('fileViewer.deployingToDisplayDev')
+        : t('fileViewer.deployingToProvider', { provider: deployProviderLabel })
       : deployPhase === 'preparing-link'
         ? t('fileViewer.preparingPublicLink')
         : isSocialShareDeployModal
           ? t('socialShare.publishPageTitle')
-          : deployMenuLabel;
+          : deployProviderId === DISPLAYDEV_PROVIDER_ID
+            ? deployActionLabelFor(deployProviderId)
+            : deployMenuLabel;
   const copyDeployLabel = (url: string) =>
     copiedDeployLink === url.trim()
       ? t('fileViewer.copied')
@@ -12715,116 +13154,144 @@ function HtmlViewer({
                     </div>
                   ) : null}
                 </div>
-              <label className="deploy-provider-field">
-                <span className="deploy-field-title">{t('fileViewer.deployProviderLabel')}</span>
-                <select
-                  value={deployProviderId}
-                  onChange={(e) => {
-                    void changeDeployProvider(e.target.value as WebDeployProviderId);
-                  }}
-                >
-                  {DEPLOY_PROVIDER_OPTIONS.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {t(option.labelKey)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="field-label-row deploy-token-label-row">
-                <label htmlFor="deploy-token" className="deploy-field-title required">{t(deployProvider.tokenLabelKey)}</label>
-                <a
-                  href={deployProvider.tokenLink}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                >
-                  {t(deployProvider.tokenLinkKey)}
-                </a>
-              </div>
-              <div className="deploy-token-input-row">
-                <input
-                  ref={deployTokenInputRef}
-                  id="deploy-token"
-                  type="password"
-                  value={deployToken}
-                  placeholder={t(deployProvider.tokenPlaceholderKey, { provider: deployProviderLabel })}
-                  onChange={(e) => setDeployToken(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="ghost-link button-like"
-                  disabled={savingDeployConfig}
-                  onClick={() => {
-                    void saveDeployConfig();
-                  }}
-                >
-                  {savingDeployConfig ? t('fileViewer.savingConfig') : t('fileViewer.save')}
-                </button>
-              </div>
-              {deployConfig?.configured || deployProviderId === CLOUDFLARE_PAGES_PROVIDER_ID ? (
-                <div className="deploy-token-hints">
-                  {deployConfig?.configured ? (
-                    <p className="hint">{t(deployProvider.tokenReuseHintKey, { provider: deployProviderLabel })}</p>
-                  ) : null}
-                  {deployProviderId === CLOUDFLARE_PAGES_PROVIDER_ID ? (
-                    <p className="hint">{t('fileViewer.cloudflareApiTokenScopeHint')}</p>
-                  ) : null}
-                </div>
-              ) : null}
-              {deployProviderId === CLOUDFLARE_PAGES_PROVIDER_ID ? (
-                <>
-                  <div className="deploy-field-grid single-field">
-                    <label>
-                      <span className="deploy-field-title required">{t('fileViewer.cloudflareAccountId')}</span>
-                      <input
-                        value={cloudflareAccountId}
-                        onChange={(e) => setCloudflareAccountId(e.target.value)}
-                      />
-                      <span className="field-hint">{t('fileViewer.cloudflareAccountIdHint')}</span>
-                    </label>
-                  </div>
-                  <div className="deploy-field-grid cloudflare-domain-grid">
-                    <label>
-                      <span className="deploy-field-title">{t('fileViewer.cloudflareDomainPrefixLabel')}</span>
-                      <input
-                        value={cloudflareDomainPrefix}
-                        placeholder={t('fileViewer.cloudflareDomainPrefixPlaceholder')}
-                        onChange={(e) => setCloudflareDomainPrefix(e.target.value)}
-                      />
-                    </label>
-                    <div className="deploy-field-control">
-                      <span className="deploy-field-title-row">
-                        <label className="deploy-field-title" htmlFor="cloudflare-zone-select">
-                          {t('fileViewer.cloudflareZoneLabel')}
-                        </label>
-                        <button
-                          type="button"
-                          className="ghost-link deploy-field-inline-action"
-                          disabled={cloudflareZonesLoading || !deployConfig?.configured}
-                          onClick={() => {
-                            void loadCloudflareZones();
-                          }}
-                        >
-                          <RemixIcon name="refresh-line" size={13} />
-                          {cloudflareZonesLoading ? t('fileViewer.cloudflareZonesLoading') : t('fileViewer.cloudflareZonesRefresh')}
-                        </button>
-                      </span>
-                      <select
-                        id="cloudflare-zone-select"
-                        value={cloudflareZoneId}
-                        disabled={cloudflareZonesLoading || (!deployConfig?.configured && !cloudflareZones.length)}
-                        onChange={(e) => setCloudflareZoneId(e.target.value)}
+                <label className="deploy-provider-field">
+                  <span className="deploy-field-title">{t('fileViewer.deployProviderLabel')}</span>
+                  <select
+                    value={deployProviderId}
+                    onChange={(e) => {
+                      void changeDeployProvider(e.target.value as WebDeployProviderId);
+                    }}
+                  >
+                    {DEPLOY_PROVIDER_OPTIONS.map((option) => (
+                      <option key={option.id} value={option.id}>
+                        {t(option.labelKey)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="deploy-token-field">
+                  <div className="field-label-row">
+                    <span className="field-label-group">
+                      <label
+                        htmlFor="deploy-token"
+                        className={`deploy-field-title${deployProvider.tokenRequiredKey ? ' required' : ''}`}
                       >
-                        {cloudflareZones.length === 0 ? (
-                          <option value="">{t('fileViewer.cloudflareZonePlaceholder')}</option>
-                        ) : null}
-                        {cloudflareZones.map((zone) => (
-                          <option key={zone.id} value={zone.id}>
-                            {zone.name}
-                          </option>
-                        ))}
-                      </select>
+                        {t(deployProvider.tokenLabelKey)}
+                      </label>
+                      {deployProvider.tokenLink ? (
+                        <a
+                          className="field-label-link"
+                          href={deployProvider.tokenLink}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                        >
+                          {t(deployProvider.tokenLinkKey)}
+                        </a>
+                      ) : null}
+                    </span>
+                    <div className="field-label-note">
+                      {deployConfig?.tokenMask && deployProvider.tokenReuseHintKey ? (
+                        <p className="hint">{t(deployProvider.tokenReuseHintKey, { provider: deployProviderLabel })}</p>
+                      ) : null}
+                      {deployProviderId === CLOUDFLARE_PAGES_PROVIDER_ID ? (
+                        <p className="hint">{t('fileViewer.cloudflareApiTokenScopeHint')}</p>
+                      ) : null}
                     </div>
                   </div>
+                  <div className="deploy-token-input-row">
+                    <input
+                      ref={deployTokenInputRef}
+                      id="deploy-token"
+                      type="password"
+                      value={deployToken}
+                      placeholder={t(deployProvider.tokenPlaceholderKey, { provider: deployProviderLabel })}
+                      onChange={(e) => setDeployToken(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="ghost-link button-like"
+                      disabled={deployProviderLoading || savingDeployConfig}
+                      onClick={() => {
+                        void saveDeployConfig();
+                      }}
+                    >
+                      {savingDeployConfig ? t('fileViewer.savingConfig') : t('fileViewer.save')}
+                    </button>
+                  </div>
+                  {deployProviderId === DISPLAYDEV_PROVIDER_ID ? (
+                    <span className="field-hint">{displayDevApiKeyHint}</span>
+                  ) : null}
+                </div>
+                {displayDevProviderLoadWarning ? (
+                  <div className="deploy-load-warning" role="status">
+                    <p className="deploy-load-warning-message">{deployProviderLoadError}</p>
+                    <button
+                      type="button"
+                      className="viewer-action"
+                      disabled={deployProviderLoading}
+                      onClick={() => {
+                        void loadDeployProvider(DISPLAYDEV_PROVIDER_ID);
+                      }}
+                    >
+                      {t('fileViewer.deploymentsLoadRetry')}
+                    </button>
+                  </div>
+                ) : null}
+                {deployProviderId === CLOUDFLARE_PAGES_PROVIDER_ID ? (
+                  <>
+                    <div className="deploy-field-grid single-field">
+                      <label>
+                        <span className="deploy-field-title required">{t('fileViewer.cloudflareAccountId')}</span>
+                        <input
+                          value={cloudflareAccountId}
+                          onChange={(e) => setCloudflareAccountId(e.target.value)}
+                        />
+                        <span className="field-hint">{t('fileViewer.cloudflareAccountIdHint')}</span>
+                      </label>
+                    </div>
+                    <div className="deploy-field-grid cloudflare-domain-grid">
+                      <label>
+                        <span className="deploy-field-title">{t('fileViewer.cloudflareDomainPrefixLabel')}</span>
+                        <input
+                          value={cloudflareDomainPrefix}
+                          placeholder={t('fileViewer.cloudflareDomainPrefixPlaceholder')}
+                          onChange={(e) => setCloudflareDomainPrefix(e.target.value)}
+                        />
+                      </label>
+                      <div className="deploy-field-control">
+                        <span className="deploy-field-title-row">
+                          <label className="deploy-field-title" htmlFor="cloudflare-zone-select">
+                            {t('fileViewer.cloudflareZoneLabel')}
+                          </label>
+                          <button
+                            type="button"
+                            className="ghost-link deploy-field-inline-action"
+                            disabled={cloudflareZonesLoading || !deployConfig?.configured}
+                            onClick={() => {
+                              void loadCloudflareZones();
+                            }}
+                          >
+                            <RemixIcon name="refresh-line" size={13} />
+                            {cloudflareZonesLoading ? t('fileViewer.cloudflareZonesLoading') : t('fileViewer.cloudflareZonesRefresh')}
+                          </button>
+                        </span>
+                        <select
+                          id="cloudflare-zone-select"
+                          value={cloudflareZoneId}
+                          disabled={cloudflareZonesLoading || (!deployConfig?.configured && !cloudflareZones.length)}
+                          onChange={(e) => setCloudflareZoneId(e.target.value)}
+                        >
+                          {cloudflareZones.length === 0 ? (
+                            <option value="">{t('fileViewer.cloudflareZonePlaceholder')}</option>
+                          ) : null}
+                          {cloudflareZones.map((zone) => (
+                            <option key={zone.id} value={zone.id}>
+                              {zone.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
                   {cloudflareZonesError ? (
                     <p className="deploy-error">{cloudflareZonesError}</p>
                   ) : cloudflareZonesLoading ? (
@@ -12838,6 +13305,76 @@ function HtmlViewer({
                     <p className="hint">
                       {t('fileViewer.cloudflareHostnamePreview', { hostname: cloudflareHostnamePreview })}
                     </p>
+                  ) : null}
+                </>
+              ) : deployProviderId === DISPLAYDEV_PROVIDER_ID ? (
+                <>
+                  <div className="deploy-field-grid single-field">
+                    <label>
+                      <span>{t('fileViewer.displayDevArtifactName')}</span>
+                      <input
+                        value={displayDevArtifactName}
+                        placeholder={displayDevArtifactNamePlaceholder}
+                        onChange={(e) => {
+                          setDisplayDevArtifactName(e.target.value);
+                          setDisplayDevDeployTouched((current) => ({ ...current, name: true }));
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <div className="deploy-field-grid">
+                    <label>
+                      <span>{t('fileViewer.displayDevVisibility')}</span>
+                      <select
+                        value={displayDevVisibility}
+                        onChange={(e) => {
+                          const nextVisibility = e.target.value as DisplayDevVisibility;
+                          const shouldClearSharedWith = displayDevVisibility === 'private' && nextVisibility !== 'private';
+                          setDisplayDevVisibility(nextVisibility);
+                          if (shouldClearSharedWith) {
+                            setDisplayDevSharedWith('');
+                          }
+                          setDisplayDevDeployTouched((current) => ({
+                            ...current,
+                            visibility: true,
+                            ...(shouldClearSharedWith ? { sharedWith: true } : {}),
+                          }));
+                        }}
+                      >
+                        <option value="public">{t('fileViewer.displayDevVisibilityPublic')}</option>
+                        <option value="company">{t('fileViewer.displayDevVisibilityCompany')}</option>
+                        <option value="private">{t('fileViewer.displayDevVisibilityPrivate')}</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span>{t('fileViewer.displayDevShowBranding')}</span>
+                      <select
+                        value={displayDevShowBranding}
+                        onChange={(e) => {
+                          setDisplayDevShowBranding(e.target.value as DisplayDevShowBranding);
+                          setDisplayDevDeployTouched((current) => ({ ...current, showBranding: true }));
+                        }}
+                      >
+                        <option value="inherit">{t('fileViewer.displayDevShowBrandingInherit')}</option>
+                        <option value="show">{t('fileViewer.displayDevShowBrandingShow')}</option>
+                        <option value="hide">{t('fileViewer.displayDevShowBrandingHide')}</option>
+                      </select>
+                    </label>
+                  </div>
+                  {displayDevVisibility === 'private' ? (
+                    <div className="deploy-field-grid single-field">
+                      <label>
+                        <span>{t('fileViewer.displayDevShareWith')}</span>
+                        <input
+                          value={displayDevSharedWith}
+                          placeholder={t('fileViewer.displayDevShareWithPlaceholder')}
+                          onChange={(e) => {
+                            setDisplayDevSharedWith(e.target.value);
+                            setDisplayDevDeployTouched((current) => ({ ...current, sharedWith: true }));
+                          }}
+                        />
+                      </label>
+                    </div>
                   ) : null}
                 </>
               ) : (
@@ -12860,7 +13397,8 @@ function HtmlViewer({
                   </label>
                 </div>
               )}
-              {deployError ? <p className="deploy-error">{deployError}</p> : null}
+              {deployHint ? <p className="hint">{deployHint}</p> : null}
+              {deployError ? <p className="deploy-error" role="alert">{deployError}</p> : null}
               {!deployError
                 && deployPhase === 'idle'
                 && deployResultCards.length > 0
@@ -12961,7 +13499,7 @@ function HtmlViewer({
               <button
                 type="button"
                 className="viewer-action primary"
-                disabled={deploying || savingDeployConfig || deployPhase !== 'idle'}
+                disabled={deployProviderLoading || deploying || savingDeployConfig || deployPhase !== 'idle'}
                 onClick={() => {
                   void deployToSelectedProvider();
                 }}

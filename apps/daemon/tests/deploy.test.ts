@@ -19,7 +19,9 @@ import {
   DEPLOY_PREFLIGHT_LARGE_HTML_BYTES,
   deploymentUrlCandidates,
   deployToCloudflarePages,
+  deployToDisplayDev,
   deployConfigPath,
+  DISPLAYDEV_PROVIDER_ID,
   extractCssReferences,
   extractHtmlReferences,
   extractInlineCssReferences,
@@ -28,16 +30,20 @@ import {
   listCloudflarePagesZones,
   normalizeDeployHookScriptUrl,
   prepareDeployPreflight,
+  publicDisplayDevConfig,
   publicDeployConfig,
+  readDisplayDevConfig,
   readVercelConfig,
   resolveReferencedPath,
   rewriteCssReferences,
   rewriteEntryHtmlReferences,
   SAVED_CLOUDFLARE_TOKEN_MASK,
+  SAVED_DISPLAYDEV_TOKEN_MASK,
   SAVED_TOKEN_MASK,
   VERCEL_PROVIDER_ID,
   waitForReachableDeploymentUrl,
   writeCloudflarePagesConfig,
+  writeDisplayDevConfig,
   writeVercelConfig,
 } from '../src/deploy.js';
 import { closeDatabase, getDeployment, insertProject, openDatabase, upsertDeployment } from '../src/db.js';
@@ -217,6 +223,228 @@ describe('deploy config', () => {
       expect(cloudflarePagesProjectNameForProject('12345678', '中文项目')).toBe(
         'od-project-12345678',
       );
+    } finally {
+      if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
+      else process.env.OD_USER_STATE_DIR = priorStateRoot;
+      await rm(stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('stores display.dev settings separately and keeps anonymous publish usable', async () => {
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'od-displaydev-config-test-'));
+    const priorStateRoot = process.env.OD_USER_STATE_DIR;
+    process.env.OD_USER_STATE_DIR = stateRoot;
+    try {
+      const empty = await readDisplayDevConfig();
+      expect(empty).toMatchObject({
+        token: '',
+        apiUrl: 'https://api.display.dev',
+      });
+      expect(publicDisplayDevConfig(empty)).toMatchObject({
+        providerId: DISPLAYDEV_PROVIDER_ID,
+        configured: false,
+        tokenMask: '',
+        apiUrl: 'https://api.display.dev',
+      });
+
+      const saved = await writeDisplayDevConfig({
+        token: 'Bearer dsp_live_secret',
+        apiUrl: 'https://api.display.test:3331/',
+        displayDev: {
+          defaultArtifactName: 'Demo',
+          defaultVisibility: 'private',
+          defaultSharedWith: ['team@example.com'],
+          defaultShowBranding: 'hide',
+        },
+      });
+
+      expect(path.basename(deployConfigPath(DISPLAYDEV_PROVIDER_ID))).toBe('displaydev.json');
+      expect(saved).toEqual({
+        providerId: DISPLAYDEV_PROVIDER_ID,
+        configured: true,
+        tokenMask: SAVED_DISPLAYDEV_TOKEN_MASK,
+        teamId: '',
+        teamSlug: '',
+        apiUrl: 'https://api.display.test:3331',
+        target: 'preview',
+        displayDev: {
+          defaultArtifactName: 'Demo',
+          defaultVisibility: 'private',
+          defaultSharedWith: ['team@example.com'],
+          defaultShowBranding: 'hide',
+        },
+      });
+      expect(JSON.parse(await readFile(deployConfigPath(DISPLAYDEV_PROVIDER_ID), 'utf8'))).toMatchObject({
+        token: 'dsp_live_secret',
+        apiUrl: 'https://api.display.test:3331',
+      });
+
+      const cleared = await writeDisplayDevConfig({
+        token: '',
+        clearToken: true,
+      });
+
+      expect(cleared.configured).toBe(false);
+      expect(cleared.tokenMask).toBe('');
+      expect(await readDisplayDevConfig()).toMatchObject({
+        token: '',
+        apiUrl: 'https://api.display.test:3331',
+      });
+    } finally {
+      if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
+      else process.env.OD_USER_STATE_DIR = priorStateRoot;
+      await rm(stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects malformed display.dev API URLs on write', async () => {
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'od-displaydev-config-test-'));
+    const priorStateRoot = process.env.OD_USER_STATE_DIR;
+    process.env.OD_USER_STATE_DIR = stateRoot;
+    try {
+      await expect(writeDisplayDevConfig({
+        apiUrl: 'api.display.test:3331',
+      })).rejects.toMatchObject({
+        status: 400,
+        message: 'display.dev API URL must be a valid HTTP or HTTPS URL.',
+      });
+
+      expect(await readDisplayDevConfig()).toMatchObject({
+        token: '',
+        apiUrl: 'https://api.display.dev',
+      });
+    } finally {
+      if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
+      else process.env.OD_USER_STATE_DIR = priorStateRoot;
+      await rm(stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  const invalidDisplayDefaultCases: Array<[string, unknown, RegExp]> = [
+    ['displayDev string', 'bad', /settings must be an object/i],
+    ['displayDev array', [], /settings must be an object/i],
+    ['defaultVisibility', { defaultVisibility: 'publik' }, /defaultVisibility must be/i],
+    ['defaultShowBranding', { defaultShowBranding: 'sometimes' }, /defaultShowBranding must be/i],
+    ['defaultSharedWith scalar', { defaultSharedWith: 'team@example.com' }, /defaultSharedWith must be an array/i],
+    ['defaultSharedWith entry', { defaultSharedWith: ['team@example.com', 123] }, /defaultSharedWith must contain only strings/i],
+  ];
+
+  it.each(invalidDisplayDefaultCases)('rejects malformed display.dev defaults on write: %s', async (_field, displayDev, message) => {
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'od-displaydev-config-test-'));
+    const priorStateRoot = process.env.OD_USER_STATE_DIR;
+    process.env.OD_USER_STATE_DIR = stateRoot;
+    try {
+      await expect(writeDisplayDevConfig({
+        displayDev: displayDev as never,
+      })).rejects.toMatchObject({
+        status: 400,
+        message: expect.stringMatching(message),
+      });
+
+      expect(await readDisplayDevConfig()).toMatchObject({
+        token: '',
+        apiUrl: 'https://api.display.dev',
+      });
+    } finally {
+      if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
+      else process.env.OD_USER_STATE_DIR = priorStateRoot;
+      await rm(stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects malformed saved display.dev API URLs on read', async () => {
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'od-displaydev-config-test-'));
+    const priorStateRoot = process.env.OD_USER_STATE_DIR;
+    process.env.OD_USER_STATE_DIR = stateRoot;
+    try {
+      await writeFile(deployConfigPath(DISPLAYDEV_PROVIDER_ID), JSON.stringify({
+        token: 'dsp_live_secret',
+        apiUrl: 'api.display.test:3331',
+      }));
+
+      await expect(readDisplayDevConfig()).rejects.toMatchObject({
+        status: 400,
+        message: 'display.dev API URL must be a valid HTTP or HTTPS URL.',
+      });
+    } finally {
+      if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
+      else process.env.OD_USER_STATE_DIR = priorStateRoot;
+      await rm(stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects malformed saved display.dev defaults on read', async () => {
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'od-displaydev-config-test-'));
+    const priorStateRoot = process.env.OD_USER_STATE_DIR;
+    process.env.OD_USER_STATE_DIR = stateRoot;
+    try {
+      await writeFile(deployConfigPath(DISPLAYDEV_PROVIDER_ID), JSON.stringify({
+        token: 'dsp_live_secret',
+        apiUrl: 'https://api.display.dev',
+        displayDev: {
+          defaultVisibility: 'publik',
+        },
+      }));
+
+      await expect(readDisplayDevConfig()).rejects.toMatchObject({
+        status: 400,
+        message: 'display.dev defaultVisibility must be "public", "company", or "private".',
+      });
+    } finally {
+      if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
+      else process.env.OD_USER_STATE_DIR = priorStateRoot;
+      await rm(stateRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('repairs malformed saved display.dev config on write', async () => {
+    const stateRoot = await mkdtemp(path.join(os.tmpdir(), 'od-displaydev-config-test-'));
+    const priorStateRoot = process.env.OD_USER_STATE_DIR;
+    process.env.OD_USER_STATE_DIR = stateRoot;
+    try {
+      await writeFile(deployConfigPath(DISPLAYDEV_PROVIDER_ID), JSON.stringify({
+        token: 'dsp_live_old',
+        apiUrl: 'api.display.test:3331',
+        displayDev: {
+          defaultVisibility: 'publik',
+          defaultShowBranding: 'sometimes',
+          defaultSharedWith: ['team@example.com', 123],
+        },
+      }));
+
+      await expect(readDisplayDevConfig()).rejects.toMatchObject({
+        status: 400,
+      });
+
+      const saved = await writeDisplayDevConfig({
+        token: 'Bearer dsp_live_new',
+        apiUrl: 'https://api.display.test:3331/',
+        displayDev: {
+          defaultVisibility: 'private',
+          defaultShowBranding: 'hide',
+          defaultSharedWith: ['team@example.com'],
+        },
+      });
+
+      expect(saved).toMatchObject({
+        providerId: DISPLAYDEV_PROVIDER_ID,
+        tokenMask: SAVED_DISPLAYDEV_TOKEN_MASK,
+        apiUrl: 'https://api.display.test:3331',
+        displayDev: {
+          defaultVisibility: 'private',
+          defaultShowBranding: 'hide',
+          defaultSharedWith: ['team@example.com'],
+        },
+      });
+      expect(await readDisplayDevConfig()).toMatchObject({
+        token: 'dsp_live_new',
+        apiUrl: 'https://api.display.test:3331',
+        displayDev: {
+          defaultVisibility: 'private',
+          defaultShowBranding: 'hide',
+          defaultSharedWith: ['team@example.com'],
+        },
+      });
     } finally {
       if (priorStateRoot === undefined) delete process.env.OD_USER_STATE_DIR;
       else process.env.OD_USER_STATE_DIR = priorStateRoot;
@@ -667,6 +895,708 @@ describe('deploy file set', () => {
     const startRewrite = Date.now();
     expect(rewriteCssReferences(input, 'sub')).toBe(input);
     expect(Date.now() - startRewrite).toBeLessThan(500);
+  });
+});
+
+describe('deployToDisplayDev', () => {
+  it('publishes anonymously to the public display.dev artifact endpoint', async () => {
+    const calls: Array<{ url: string; method?: string; auth?: string | null; body?: FormData }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof Request
+            ? input.url
+            : String(input);
+      calls.push({
+        url,
+        ...(init?.method ? { method: init.method } : {}),
+        auth: init?.headers && typeof init.headers === 'object' && !Array.isArray(init.headers)
+          ? (init.headers as Record<string, string>).Authorization ?? null
+          : null,
+        ...(init?.body instanceof FormData ? { body: init.body } : {}),
+      });
+      if (url.endsWith('/v1/public/artifacts')) {
+        return new Response(JSON.stringify({
+          shortId: 'abc12345',
+          previewUrl: 'https://display.dsp.so/abc12345-demo',
+          claimUrl: 'https://api.display.dev/v1/claim/claim_123',
+          expiresAt: '2026-06-26T00:00:00.000Z',
+        }), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === 'https://display.dsp.so/abc12345-demo') {
+        return new Response('', { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await deployToDisplayDev({
+      config: { token: '', apiUrl: 'https://api.display.dev' },
+      files: [{ file: 'index.html', sourcePath: 'index.html', data: '<!doctype html><h1>Hello</h1>', contentType: 'text/html' }],
+      projectId: 'project-1',
+    });
+
+    expect(result).toMatchObject({
+      providerId: DISPLAYDEV_PROVIDER_ID,
+      url: 'https://display.dsp.so/abc12345-demo',
+      deploymentId: 'abc12345',
+      target: 'preview',
+      status: 'ready',
+    });
+    expect(calls[0]).toMatchObject({
+      url: 'https://api.display.dev/v1/public/artifacts',
+      method: 'POST',
+      auth: null,
+    });
+    expect(calls[0]?.body).toBeInstanceOf(FormData);
+    expect(calls[0]?.body?.get('name')).toBeNull();
+  });
+
+  it.each([
+    ['displayDev string', 'bad', /settings must be an object/i],
+    ['displayDev array', [], /settings must be an object/i],
+    ['visibility', { visibility: 'publik' }, /visibility must be/i],
+    ['showBranding', { showBranding: 'sometimes' }, /showBranding must be/i],
+    ['sharedWith scalar', { sharedWith: 123 }, /sharedWith must be/i],
+    ['sharedWith entry', { sharedWith: ['team@example.com', 123] }, /sharedWith must contain only strings/i],
+    ['sharedWith without private visibility', { sharedWith: ['team@example.com'] }, /sharedWith requires private visibility/i],
+    ['sharedWith with public visibility', { visibility: 'public', sharedWith: ['team@example.com'] }, /sharedWith requires private visibility/i],
+  ])('rejects invalid display.dev deploy selection: %s', async (_field, displayDev, message) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(deployToDisplayDev({
+      config: { token: 'Bearer dsp_live_secret', apiUrl: 'https://api.display.dev' },
+      files: [{ file: 'index.html', sourcePath: 'index.html', data: '<!doctype html><h1>Hello</h1>', contentType: 'text/html' }],
+      projectId: 'project-1',
+      displayDev,
+    })).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringMatching(message),
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects display.dev owned updates that send recipients with non-private visibility', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(deployToDisplayDev({
+      config: { token: 'Bearer dsp_live_secret', apiUrl: 'https://api.display.dev' },
+      files: [{ file: 'index.html', sourcePath: 'index.html', data: '<!doctype html><h1>Hello</h1>', contentType: 'text/html' }],
+      projectId: 'project-1',
+      priorMetadata: {
+        displayDev: {
+          mode: 'authenticated',
+          shortId: 'owned1234',
+        },
+      },
+      displayDev: {
+        visibility: 'public',
+        sharedWith: ['team@example.com'],
+      },
+    })).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringMatching(/sharedWith requires private visibility/i),
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects display.dev owned updates that send recipients when the current artifact is non-private', async () => {
+    const calls: Array<{ url: string; method?: string }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof Request
+            ? input.url
+            : String(input);
+      const method = init?.method || 'GET';
+      calls.push({ url, method });
+      if (method === 'GET' && url.endsWith('/v1/artifacts/owned1234')) {
+        return new Response(JSON.stringify({
+          shortId: 'owned1234',
+          url: 'https://display.dsp.so/owned1234-demo',
+          currentVersion: 2,
+          visibility: 'company',
+          sharedWith: [],
+          showBranding: null,
+        }), {
+          status: 200,
+          headers: { 'content-type': 'application/json', etag: '"v2"' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(deployToDisplayDev({
+      config: { token: 'Bearer dsp_live_secret', apiUrl: 'https://api.display.dev' },
+      files: [{ file: 'index.html', sourcePath: 'index.html', data: '<!doctype html><h1>Hello</h1>', contentType: 'text/html' }],
+      projectId: 'project-1',
+      priorMetadata: {
+        displayDev: {
+          mode: 'authenticated',
+          shortId: 'owned1234',
+        },
+      },
+      displayDev: {
+        sharedWith: ['team@example.com'],
+      },
+    })).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringMatching(/sharedWith requires private visibility/i),
+    });
+    expect(calls).toEqual([
+      { url: 'https://api.display.dev/v1/artifacts/owned1234', method: 'GET' },
+    ]);
+  });
+
+  it('maps display.dev network failures to upstream unavailable', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('fetch failed');
+    }));
+
+    await expect(deployToDisplayDev({
+      config: { token: '', apiUrl: 'https://api.display.dev' },
+      files: [{ file: 'index.html', sourcePath: 'index.html', data: '<!doctype html><h1>Hello</h1>', contentType: 'text/html' }],
+      projectId: 'project-1',
+    })).rejects.toMatchObject({
+      status: 502,
+      code: 'UPSTREAM_UNAVAILABLE',
+      message: 'display.dev is unreachable.',
+    });
+  });
+
+  it.each([200, 201])('maps display.dev %i non-JSON responses to upstream unavailable', async (status) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof Request
+            ? input.url
+            : String(input);
+      if (url.endsWith('/v1/public/artifacts')) {
+        return new Response('<!doctype html><title>Login</title>', {
+          status,
+          headers: { 'content-type': 'text/html' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    }));
+
+    await expect(deployToDisplayDev({
+      config: { token: '', apiUrl: 'https://api.display.dev' },
+      files: [{ file: 'index.html', sourcePath: 'index.html', data: '<!doctype html><h1>Hello</h1>', contentType: 'text/html' }],
+      projectId: 'project-1',
+    })).rejects.toMatchObject({
+      status: 502,
+      code: 'UPSTREAM_UNAVAILABLE',
+      message: 'display.dev returned a non-JSON response.',
+      details: { upstreamStatus: status },
+    });
+  });
+
+  it('publishes authenticated artifacts with visibility fields', async () => {
+    const calls: Array<{ url: string; method?: string; auth?: string | null; body?: FormData }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof Request
+            ? input.url
+            : String(input);
+      calls.push({
+        url,
+        ...(init?.method ? { method: init.method } : {}),
+        auth: init?.headers && typeof init.headers === 'object' && !Array.isArray(init.headers)
+          ? (init.headers as Record<string, string>).Authorization ?? null
+          : null,
+        ...(init?.body instanceof FormData ? { body: init.body } : {}),
+      });
+      if (url.endsWith('/v1/artifacts')) {
+        return new Response(JSON.stringify({
+          shortId: 'def67890',
+          url: 'https://display.dsp.so/def67890-demo',
+          version: 1,
+          name: 'Demo',
+        }), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === 'https://display.dsp.so/def67890-demo') {
+        return new Response('', { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await deployToDisplayDev({
+      config: { token: 'Bearer dsp_live_secret', apiUrl: 'https://api.display.dev' },
+      files: [{ file: 'index.html', sourcePath: 'index.html', data: '<!doctype html><h1>Hello</h1>', contentType: 'text/html' }],
+      projectId: 'project-1',
+      displayDev: {
+        name: 'Demo',
+        visibility: 'private',
+        sharedWith: ['team@example.com'],
+        showBranding: 'hide',
+      },
+    });
+
+    expect(result).toMatchObject({
+      providerId: DISPLAYDEV_PROVIDER_ID,
+      url: 'https://display.dsp.so/def67890-demo',
+      deploymentId: 'def67890',
+      target: 'preview',
+      status: 'ready',
+      providerMetadata: {
+        displayDev: {
+          mode: 'authenticated',
+          shortId: 'def67890',
+        },
+      },
+    });
+    expect(calls[0]).toMatchObject({
+      url: 'https://api.display.dev/v1/artifacts',
+      method: 'POST',
+      auth: 'Bearer dsp_live_secret',
+    });
+    expect(calls[0]?.body?.get('visibility')).toBe('private');
+    expect(calls[0]?.body?.get('sharedWith')).toBe('team@example.com');
+    expect(calls[0]?.body?.get('showBranding')).toBe('hide');
+  });
+
+  it('creates a new owned display.dev artifact when redeploying from an anonymous prior publish', async () => {
+    const calls: Array<{ url: string; method?: string; auth?: string | null; body?: FormData }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof Request
+            ? input.url
+            : String(input);
+      calls.push({
+        url,
+        ...(init?.method ? { method: init.method } : {}),
+        auth: init?.headers && typeof init.headers === 'object' && !Array.isArray(init.headers)
+          ? (init.headers as Record<string, string>).Authorization ?? null
+          : null,
+        ...(init?.body instanceof FormData ? { body: init.body } : {}),
+      });
+      if (url.endsWith('/v1/artifacts')) {
+        return new Response(JSON.stringify({
+          shortId: 'owned1234',
+          url: 'https://display.dsp.so/owned1234-index',
+          version: 1,
+        }), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === 'https://display.dsp.so/owned1234-index') {
+        return new Response('', { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await deployToDisplayDev({
+      config: { token: 'dsp_live_secret', apiUrl: 'https://api.display.dev' },
+      files: [{ file: 'index.html', sourcePath: 'index.html', data: '<!doctype html><h1>Hello</h1>', contentType: 'text/html' }],
+      projectId: 'project-1',
+      priorMetadata: {
+        displayDev: {
+          mode: 'anonymous',
+          shortId: 'anon1234',
+          claimUrl: 'https://app.display.dev/claim?code=abc',
+          expiresAt: '2026-06-27T00:00:00.000Z',
+        },
+      },
+    });
+
+    expect(result).toMatchObject({
+      deploymentId: 'owned1234',
+      providerMetadata: {
+        displayDev: {
+          mode: 'authenticated',
+          shortId: 'owned1234',
+        },
+      },
+    });
+    expect(calls[0]).toMatchObject({
+      url: 'https://api.display.dev/v1/artifacts',
+      method: 'POST',
+      auth: 'Bearer dsp_live_secret',
+    });
+    expect(calls[0]?.body?.get('name')).toBe('index');
+  });
+
+  it('uses the file name when authenticated display.dev publish has no explicit name', async () => {
+    const calls: Array<{ url: string; method?: string; auth?: string | null; body?: FormData }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof Request
+            ? input.url
+            : String(input);
+      calls.push({
+        url,
+        ...(init?.method ? { method: init.method } : {}),
+        auth: init?.headers && typeof init.headers === 'object' && !Array.isArray(init.headers)
+          ? (init.headers as Record<string, string>).Authorization ?? null
+          : null,
+        ...(init?.body instanceof FormData ? { body: init.body } : {}),
+      });
+      if (url.endsWith('/v1/artifacts')) {
+        return new Response(JSON.stringify({
+          shortId: 'named123',
+          url: 'https://display.dsp.so/named123-intro',
+          version: 1,
+        }), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === 'https://display.dsp.so/named123-intro') {
+        return new Response('', { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await deployToDisplayDev({
+      config: { token: 'Bearer dsp_live_secret', apiUrl: 'https://api.display.dev' },
+      files: [{ file: 'index.html', sourcePath: 'slides/intro.html', data: '<!doctype html><h1>Hello</h1>', contentType: 'text/html' }],
+      projectId: 'project-1',
+    });
+
+    expect(calls[0]).toMatchObject({
+      url: 'https://api.display.dev/v1/artifacts',
+      method: 'POST',
+      auth: 'Bearer dsp_live_secret',
+    });
+    expect(calls[0]?.body?.get('name')).toBe('intro');
+  });
+
+  it('omits stale display.dev default recipients when authenticated create visibility is not private', async () => {
+    const calls: Array<{ url: string; method?: string; auth?: string | null; body?: FormData }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof Request
+            ? input.url
+            : String(input);
+      calls.push({
+        url,
+        ...(init?.method ? { method: init.method } : {}),
+        auth: init?.headers && typeof init.headers === 'object' && !Array.isArray(init.headers)
+          ? (init.headers as Record<string, string>).Authorization ?? null
+          : null,
+        ...(init?.body instanceof FormData ? { body: init.body } : {}),
+      });
+      if (url.endsWith('/v1/artifacts')) {
+        return new Response(JSON.stringify({
+          shortId: 'company1',
+          url: 'https://display.dsp.so/company1-index',
+          version: 1,
+        }), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === 'https://display.dsp.so/company1-index') {
+        return new Response('', { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await deployToDisplayDev({
+      config: {
+        token: 'Bearer dsp_live_secret',
+        apiUrl: 'https://api.display.dev',
+        displayDev: {
+          defaultVisibility: 'company',
+          defaultSharedWith: ['old@example.com'],
+        },
+      },
+      files: [{ file: 'index.html', sourcePath: 'index.html', data: '<!doctype html><h1>Hello</h1>', contentType: 'text/html' }],
+      projectId: 'project-1',
+    });
+
+    expect(calls[0]).toMatchObject({
+      url: 'https://api.display.dev/v1/artifacts',
+      method: 'POST',
+      auth: 'Bearer dsp_live_secret',
+    });
+    expect(calls[0]?.body?.get('visibility')).toBe('company');
+    expect(calls[0]?.body?.get('sharedWith')).toBeNull();
+    expect(calls[0]?.body?.get('showBranding')).toBe('inherit');
+  });
+
+  it('preserves display.dev access settings when updating an owned artifact without overrides', async () => {
+    const calls: Array<{ url: string; method?: string; auth?: string | null; ifMatch?: string | null; body?: FormData }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof Request
+            ? input.url
+            : String(input);
+      const headers = init?.headers && typeof init.headers === 'object' && !Array.isArray(init.headers)
+        ? init.headers as Record<string, string>
+        : {};
+      const method = init?.method || 'GET';
+      calls.push({
+        url,
+        method,
+        auth: headers.Authorization ?? null,
+        ifMatch: headers['If-Match'] ?? null,
+        ...(init?.body instanceof FormData ? { body: init.body } : {}),
+      });
+      if (method === 'GET' && url.endsWith('/v1/artifacts/owned1234')) {
+        return new Response(JSON.stringify({
+          shortId: 'owned1234',
+          url: 'https://display.dsp.so/owned1234-demo',
+          currentVersion: 2,
+          visibility: 'private',
+          sharedWith: ['alice@example.com'],
+          showBranding: null,
+        }), {
+          status: 200,
+          headers: { 'content-type': 'application/json', etag: '"v2"' },
+        });
+      }
+      if (method === 'PUT' && url.endsWith('/v1/artifacts/owned1234')) {
+        return new Response(JSON.stringify({
+          shortId: 'owned1234',
+          url: 'https://display.dsp.so/owned1234-demo',
+          version: 3,
+        }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === 'https://display.dsp.so/owned1234-demo') {
+        return new Response('', { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await deployToDisplayDev({
+      config: {
+        token: 'Bearer dsp_live_secret',
+        apiUrl: 'https://api.display.dev',
+        displayDev: {
+          defaultArtifactName: 'Config default',
+          defaultVisibility: 'company',
+          defaultSharedWith: ['default@example.com'],
+          defaultShowBranding: 'inherit',
+        },
+      },
+      files: [{ file: 'index.html', sourcePath: 'index.html', data: '<!doctype html><h1>Hello</h1>', contentType: 'text/html' }],
+      projectId: 'project-1',
+      priorMetadata: {
+        displayDev: {
+          mode: 'authenticated',
+          shortId: 'owned1234',
+        },
+      },
+    });
+
+    expect(calls[0]).toMatchObject({
+      url: 'https://api.display.dev/v1/artifacts/owned1234',
+      method: 'GET',
+      auth: 'Bearer dsp_live_secret',
+      ifMatch: null,
+    });
+    expect(calls[1]).toMatchObject({
+      url: 'https://api.display.dev/v1/artifacts/owned1234',
+      method: 'PUT',
+      auth: 'Bearer dsp_live_secret',
+      ifMatch: '"v2"',
+    });
+    expect(calls[1]?.body?.get('name')).toBeNull();
+    expect(calls[1]?.body?.get('visibility')).toBeNull();
+    expect(calls[1]?.body?.get('sharedWith')).toBeNull();
+    expect(calls[1]?.body?.get('clearSharedWith')).toBeNull();
+    expect(calls[1]?.body?.get('showBranding')).toBeNull();
+  });
+
+  it.each([412, 428])('maps stale display.dev owned update %s responses to conflict', async (status) => {
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof Request
+            ? input.url
+            : String(input);
+      const method = init?.method || 'GET';
+      if (method === 'GET' && url.endsWith('/v1/artifacts/owned1234')) {
+        return new Response(JSON.stringify({
+          shortId: 'owned1234',
+          url: 'https://display.dsp.so/owned1234-demo',
+          currentVersion: 2,
+          visibility: 'company',
+          sharedWith: [],
+          showBranding: null,
+        }), {
+          status: 200,
+          headers: { 'content-type': 'application/json', etag: '"v2"' },
+        });
+      }
+      if (method === 'PUT' && url.endsWith('/v1/artifacts/owned1234')) {
+        return new Response(JSON.stringify({
+          message: 'Republishing requires a base version.',
+        }), {
+          status,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(deployToDisplayDev({
+      config: { token: 'Bearer dsp_live_secret', apiUrl: 'https://api.display.dev' },
+      files: [{ file: 'index.html', sourcePath: 'index.html', data: '<!doctype html><h1>Hello</h1>', contentType: 'text/html' }],
+      projectId: 'project-1',
+      priorMetadata: {
+        displayDev: {
+          mode: 'authenticated',
+          shortId: 'owned1234',
+        },
+      },
+    })).rejects.toMatchObject({
+      status,
+      code: 'CONFLICT',
+      message: 'Republishing requires a base version.',
+    });
+  });
+
+  it('clears display.dev shared recipients when updating an owned artifact with an empty share list', async () => {
+    const calls: Array<{ url: string; method?: string; auth?: string | null; ifMatch?: string | null; body?: FormData }> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof Request
+            ? input.url
+            : String(input);
+      const headers = init?.headers && typeof init.headers === 'object' && !Array.isArray(init.headers)
+        ? init.headers as Record<string, string>
+        : {};
+      const method = init?.method || 'GET';
+      calls.push({
+        url,
+        method,
+        auth: headers.Authorization ?? null,
+        ifMatch: headers['If-Match'] ?? null,
+        ...(init?.body instanceof FormData ? { body: init.body } : {}),
+      });
+      if (method === 'GET' && url.endsWith('/v1/artifacts/owned1234')) {
+        return new Response(JSON.stringify({
+          shortId: 'owned1234',
+          url: 'https://display.dsp.so/owned1234-demo',
+          currentVersion: 2,
+          visibility: 'private',
+          sharedWith: ['old@example.com'],
+          showBranding: null,
+        }), {
+          status: 200,
+          headers: { 'content-type': 'application/json', etag: '"v2"' },
+        });
+      }
+      if (method === 'PUT' && url.endsWith('/v1/artifacts/owned1234')) {
+        return new Response(JSON.stringify({
+          shortId: 'owned1234',
+          url: 'https://display.dsp.so/owned1234-demo',
+          version: 3,
+        }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === 'https://display.dsp.so/owned1234-demo') {
+        return new Response('', { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await deployToDisplayDev({
+      config: {
+        token: 'Bearer dsp_live_secret',
+        apiUrl: 'https://api.display.dev',
+        displayDev: {
+          defaultSharedWith: ['old@example.com'],
+        },
+      },
+      files: [{ file: 'index.html', sourcePath: 'index.html', data: '<!doctype html><h1>Hello</h1>', contentType: 'text/html' }],
+      projectId: 'project-1',
+      priorMetadata: {
+        displayDev: {
+          mode: 'authenticated',
+          shortId: 'owned1234',
+        },
+      },
+      displayDev: {
+        visibility: 'private',
+        sharedWith: [],
+      },
+    });
+
+    expect(calls[0]).toMatchObject({
+      url: 'https://api.display.dev/v1/artifacts/owned1234',
+      method: 'GET',
+      auth: 'Bearer dsp_live_secret',
+      ifMatch: null,
+    });
+    expect(calls[1]).toMatchObject({
+      url: 'https://api.display.dev/v1/artifacts/owned1234',
+      method: 'PUT',
+      auth: 'Bearer dsp_live_secret',
+      ifMatch: '"v2"',
+    });
+    expect(calls[1]?.body?.get('sharedWith')).toBeNull();
+    expect(calls[1]?.body?.get('clearSharedWith')).toBe('true');
+    expect(calls[1]?.body?.get('visibility')).toBe('private');
+    expect(calls[1]?.body?.get('showBranding')).toBeNull();
+  });
+
+  it('rejects HTML previews with referenced assets before publishing to display.dev', async () => {
+    const { projectsRoot, projectId, dir } = await setupProject();
+    await writeFile(
+      path.join(dir, 'index.html'),
+      '<!doctype html><link rel="stylesheet" href="style.css"><h1>Hello</h1>',
+    );
+    await writeFile(path.join(dir, 'style.css'), 'h1 { color: rebeccapurple; }');
+    const files = await buildDeployFileSet(projectsRoot, projectId, 'index.html');
+    expect(files.map((file) => file.file)).toContain('style.css');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(deployToDisplayDev({
+      config: { token: '', apiUrl: 'https://api.display.dev' },
+      files,
+      projectId,
+    })).rejects.toMatchObject({
+      status: 400,
+      message: expect.stringMatching(/single-file HTML previews/i),
+      details: {
+        providerId: DISPLAYDEV_PROVIDER_ID,
+        unsupportedFiles: ['style.css'],
+      },
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
