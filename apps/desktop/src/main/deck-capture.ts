@@ -400,10 +400,10 @@ async function renderEditablePptx(
   );
   await nextFrames(window);
   await window.webContents.executeJavaScript(await loadDomToPptxBundle(), true);
-  // runDomToPptx calls cjkPromotedFontFamily by name; define it in the same scope
-  // as the serialized body so the reference resolves inside the render window.
+  // runDomToPptx calls these pure helpers by name; define them in the same scope
+  // as the serialized body so the references resolve inside the render window.
   const out = (await window.webContents.executeJavaScript(
-    `(() => { const cjkPromotedFontFamily = ${cjkPromotedFontFamily.toString()}; return (${runDomToPptx.toString()})(${JSON.stringify(SLIDE_SELECTOR)}); })()`,
+    `(() => { const cjkPromotedFontFamily = ${cjkPromotedFontFamily.toString()}; const hasSingleVisualTextLine = ${hasSingleVisualTextLine.toString()}; return (${runDomToPptx.toString()})(${JSON.stringify(SLIDE_SELECTOR)}); })()`,
     true,
   )) as { b64?: string; error?: string };
   if (!out || out.error || !out.b64) {
@@ -998,6 +998,29 @@ export function cjkPromotedFontFamily(fontFamily: string, text: string): string 
   return [families[firstCjk], ...families.filter((_, i) => i !== firstCjk)].join(", ");
 }
 
+// A Range returns one rectangle per rendered text fragment, so a single visual
+// line can still have several overlapping rects (for nested inline spans). Merge
+// those vertical bands and reject any non-overlapping band: forcing `nowrap` on
+// a CSS-wrapped heading would otherwise flatten authored multi-line layout.
+export function hasSingleVisualTextLine(
+  rects: ReadonlyArray<{ top: number; bottom: number; width: number; height: number }>,
+): boolean {
+  const visible = rects
+    .filter((rect) => rect.width > 0 && rect.height > 0 && rect.bottom > rect.top)
+    .sort((a, b) => a.top - b.top);
+  if (visible.length === 0) return false;
+
+  let bandTop = visible[0]!.top;
+  let bandBottom = visible[0]!.bottom;
+  for (const rect of visible.slice(1)) {
+    const overlapsBand = rect.top < bandBottom - 0.5 && rect.bottom > bandTop + 0.5;
+    if (!overlapsBand) return false;
+    bandTop = Math.min(bandTop, rect.top);
+    bandBottom = Math.max(bandBottom, rect.bottom);
+  }
+  return true;
+}
+
 // Serialized into the page: runs the injected dom-to-pptx engine over every real
 // slide and returns the .pptx bytes as base64 (or an error). Fonts are
 // auto-detected + embedded; SVGs stay vector (editable in PowerPoint).
@@ -1108,6 +1131,12 @@ export async function runDomToPptx(slideSelector: string): Promise<{ b64?: strin
 
         const rect = el.getBoundingClientRect();
         if (rect.width <= 1 || rect.height <= 1) return;
+
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const isSingleVisualLine = hasSingleVisualTextLine(Array.from(range.getClientRects()));
+        range.detach();
+        if (!isSingleVisualLine) return;
 
         const justify =
           style.textAlign === "center" || style.textAlign === "-webkit-center"
