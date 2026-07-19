@@ -47,6 +47,7 @@ export async function applyStandardMocks(page: Page): Promise<void> {
   await applyStorageConfig(page);
   await routeMockAgents(page);
   await routeAppConfig(page);
+  await routeNoWhatsNew(page);
 }
 
 /** Seed localStorage with the standard config only (no route interception). */
@@ -66,6 +67,23 @@ export async function routeAppConfig(page: Page): Promise<void> {
       return;
     }
     await route.fulfill({ json: { config: STANDARD_APP_CONFIG } });
+  });
+}
+
+/** Keep unrelated UI tests independent from the live highlights document. */
+export async function routeNoWhatsNew(page: Page): Promise<void> {
+  await page.route('**/api/whats-new', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      json: {
+        version: 'test',
+        id: null,
+        content: null,
+      },
+    });
   });
 }
 
