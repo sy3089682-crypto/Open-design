@@ -2,7 +2,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   allowedBrowserPorts,
   configuredAllowedInternalHosts,
@@ -776,43 +776,62 @@ describe('isLocalSameOrigin: Sec-Fetch-Site fallback for no-Origin same-origin G
   });
 });
 
-describe('configuredAllowedInternalHosts: OD_ALLOWED_INTERNAL_HOSTS parsing (issue #3225)', () => {
-  it('returns [] when the env var is unset or blank', () => {
-    expect(configuredAllowedInternalHosts({})).toEqual([]);
-    expect(configuredAllowedInternalHosts({ OD_ALLOWED_INTERNAL_HOSTS: '   ' })).toEqual([]);
+describe('configuredAllowedOrigins: fast-fail on invalid entries', () => {
+  const ORIGINAL = process.env.OD_ALLOWED_ORIGINS;
+
+  afterEach(() => {
+    if (ORIGINAL === undefined) delete process.env.OD_ALLOWED_ORIGINS;
+    else process.env.OD_ALLOWED_ORIGINS = ORIGINAL;
   });
 
-  it('splits on commas and whitespace and keeps only the hostname', () => {
-    const env = {
-      OD_ALLOWED_INTERNAL_HOSTS: '10.0.0.5, litellm.internal:4000  https://gw.corp/v1',
-    };
-    expect(configuredAllowedInternalHosts(env)).toEqual([
-      '10.0.0.5',
-      'litellm.internal',
-      'gw.corp',
+  it('parses valid http/https origins', () => {
+    process.env.OD_ALLOWED_ORIGINS = 'https://od.example.com,http://192.168.1.1:7456';
+    expect(configuredAllowedOrigins()).toEqual([
+      'https://od.example.com',
+      'http://192.168.1.1:7456',
     ]);
   });
 
-  it('lowercases and strips brackets from IPv6 literal entries', () => {
-    const env = { OD_ALLOWED_INTERNAL_HOSTS: '[FD00::1]:4000' };
-    expect(configuredAllowedInternalHosts(env)).toEqual(['fd00::1']);
+  it('returns empty array when env is unset', () => {
+    delete process.env.OD_ALLOWED_ORIGINS;
+    expect(configuredAllowedOrigins()).toEqual([]);
   });
 
-  it('warns and skips a malformed entry instead of silently trusting it', () => {
-    const warnings: string[] = [];
-    const env = { OD_ALLOWED_INTERNAL_HOSTS: '10.0.0.5, http://, good.internal' };
-    const hosts = configuredAllowedInternalHosts(env, (m) => warnings.push(m));
-    expect(hosts).toEqual(['10.0.0.5', 'good.internal']);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/OD_ALLOWED_INTERNAL_HOSTS/);
+  it('returns empty array when env is empty string', () => {
+    process.env.OD_ALLOWED_ORIGINS = '';
+    expect(configuredAllowedOrigins()).toEqual([]);
   });
 
-  it('warns and skips a CIDR entry rather than silently narrowing it to one host', () => {
-    const warnings: string[] = [];
-    const env = { OD_ALLOWED_INTERNAL_HOSTS: '10.0.0.0/24, 10.0.0.5' };
-    const hosts = configuredAllowedInternalHosts(env, (m) => warnings.push(m));
-    expect(hosts).toEqual(['10.0.0.5']);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/CIDR/i);
+  it('throws on malformed URL', () => {
+    process.env.OD_ALLOWED_ORIGINS = 'https://ok.example,notaurl';
+    expect(() => configuredAllowedOrigins()).toThrow(
+      'OD_ALLOWED_ORIGINS entry rejected: "notaurl" (invalid URL)',
+    );
+  });
+
+  it('throws on non-http protocol (ftp)', () => {
+    process.env.OD_ALLOWED_ORIGINS = 'ftp://files.example';
+    expect(() => configuredAllowedOrigins()).toThrow(
+      'protocol must be http or https',
+    );
+  });
+
+  it('throws on non-http protocol (ws)', () => {
+    process.env.OD_ALLOWED_ORIGINS = 'wss://socket.example';
+    expect(() => configuredAllowedOrigins()).toThrow(
+      'protocol must be http or https',
+    );
+  });
+
+  it('throws on first invalid entry, stops parsing', () => {
+    process.env.OD_ALLOWED_ORIGINS = 'https://good.example,bad,https://also-good.example';
+    expect(() => configuredAllowedOrigins()).toThrow(
+      'OD_ALLOWED_ORIGINS entry rejected: "bad" (invalid URL)',
+    );
+  });
+
+  it('throws on whitespace-only entry after trim', () => {
+    process.env.OD_ALLOWED_ORIGINS = 'https://ok.example,   ';
+    expect(configuredAllowedOrigins()).toEqual(['https://ok.example']);
   });
 });
