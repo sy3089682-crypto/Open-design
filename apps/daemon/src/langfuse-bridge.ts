@@ -14,12 +14,13 @@ import path from 'node:path';
 
 import { modelIdForTracking } from '@open-design/contracts/analytics';
 
-import { readAppConfig } from './app-config.js';
+import { agentCliEnvForAgent, readAppConfig } from './app-config.js';
 import type { AppVersionInfo } from './app-version.js';
 import { listMessages } from './db.js';
+import { normalizeOpenDesignTelemetryRelayUrl } from './integrations/telemetry-relay.js';
 import {
   deriveLangfuseDeliveryState,
-  readTelemetrySinkConfig,
+  readFeedbackTelemetrySinkConfig,
   reportRunCompleted,
   reportRunFeedback,
   type AgentEventSummary,
@@ -35,6 +36,7 @@ import {
   type ReportContext,
   type RuntimeInfo,
   type TelemetrySinkConfig,
+  type TraceObjectSummary,
   type ToolCallSummary,
   type TurnInfo,
 } from './langfuse-trace.js';
@@ -52,10 +54,14 @@ import {
   collectStdoutTailSummary,
   summarizeRunDiagnosticsForAnalytics,
 } from './run-diagnostics.js';
-import { classifyRunFailure } from './run-failure-classification.js';
+import {
+  classifyRunFailure,
+  type RunFailureClassification,
+} from './run-failure-classification.js';
 import { deriveRunErrorCode, runResultFromStatus } from './run-result.js';
 import { buildTraceObjectManifests } from './trace-object-manifest.js';
-import type { TraceArtifactObjectSource } from './trace-object-manifest.js';
+import type { TraceArtifactObjectSource, TraceObjectUploadManifests } from './trace-object-manifest.js';
+import { getDetectedRuntimeVersions } from './runtimes/detection.js';
 
 interface DaemonRunRecord {
   id: string;
@@ -91,11 +97,16 @@ interface DaemonRunRecord {
     stablePromptHash: string;
     hit: boolean;
     missReason: string | null;
+    changedSections?: string[] | null;
   };
   clientType?: 'desktop' | 'web' | 'unknown';
   promptTelemetry?: PromptStackTelemetry;
   projectAttachmentPaths?: string[];
   projectMetadata?: Record<string, unknown> | null;
+  retryAttemptCount?: number;
+  retryFinalResult?: string;
+  retrySuppressedReason?: string;
+  retryOriginalFailure?: RunFailureClassification;
 }
 
 interface TraceSafeManifestResult {
@@ -186,14 +197,21 @@ function inferObjectRegistrationRelayUrl(env: NodeJS.ProcessEnv = process.env): 
   const objectRelayUrl = env.OPEN_DESIGN_OBJECT_RELAY_URL?.trim();
   if (!objectRelayUrl) {
     const telemetryRelayUrl = env.OPEN_DESIGN_TELEMETRY_RELAY_URL?.trim();
-    return telemetryRelayUrl ? telemetryRelayUrl.replace(/\/+$/, '') : null;
+    return telemetryRelayUrl
+      ? normalizeOpenDesignTelemetryRelayUrl(telemetryRelayUrl)
+      : null;
   }
+  const normalizedObjectRelayUrl = normalizeOpenDesignTelemetryRelayUrl(
+    objectRelayUrl,
+  );
   try {
-    const url = new URL(objectRelayUrl);
+    const url = new URL(normalizedObjectRelayUrl);
     url.pathname = url.pathname.replace(/\/api\/objects\/batch\/?$/, '/api/langfuse');
     return url.toString().replace(/\/+$/, '');
   } catch {
-    return objectRelayUrl.replace(/\/api\/objects\/batch\/?$/, '/api/langfuse').replace(/\/+$/, '');
+    return normalizedObjectRelayUrl
+      .replace(/\/api\/objects\/batch\/?$/, '/api/langfuse')
+      .replace(/\/+$/, '');
   }
 }
 
@@ -448,6 +466,7 @@ function collectAgentEvents(
 ): AgentEventSummary[] {
   const out: AgentEventSummary[] = [];
   const statusCounts = new Map<string, number>();
+  const diagnosticCounts = new Map<string, number>();
   let thinkingCount = 0;
   let usageCount = 0;
   const source =
@@ -470,6 +489,19 @@ function collectAgentEvents(
           costUsd?: unknown;
           durationMs?: unknown;
           stopReason?: unknown;
+          name?: unknown;
+          source?: unknown;
+          reason?: unknown;
+          shape?: unknown;
+          elapsedMs?: unknown;
+          suppressedChars?: unknown;
+          suppressedChunks?: unknown;
+          openedBlocks?: unknown;
+          closedBlocks?: unknown;
+          fileCount?: unknown;
+          files?: unknown;
+          pendingCandidateChars?: unknown;
+          suppressing?: unknown;
         }
       | null
       | undefined;
@@ -527,6 +559,42 @@ function collectAgentEvents(
           ...(typeof data.stopReason === 'string'
             ? { stop_reason: data.stopReason }
             : {}),
+        },
+      });
+    } else if (type === 'diagnostic') {
+      if (!data) continue;
+      const diagnosticName =
+        typeof data.name === 'string' && data.name.length > 0
+          ? data.name
+          : 'runtime_diagnostic';
+      const index = diagnosticCounts.get(diagnosticName) ?? 0;
+      diagnosticCounts.set(diagnosticName, index + 1);
+      out.push({
+        id: `diagnostic-${diagnosticName}-${index}`,
+        name: `agent-diagnostic:${diagnosticName}`,
+        timestamp,
+        input: eventInput('diagnostic'),
+        output: {
+          name: diagnosticName,
+          ...(typeof data.source === 'string' ? { source: data.source } : {}),
+          ...(typeof data.reason === 'string' ? { reason: data.reason } : {}),
+          ...(typeof data.elapsedMs === 'number' ? { elapsed_ms: data.elapsedMs } : {}),
+          ...(typeof data.suppressedChars === 'number' ? { suppressed_chars: data.suppressedChars } : {}),
+          ...(typeof data.suppressedChunks === 'number' ? { suppressed_chunks: data.suppressedChunks } : {}),
+          ...(typeof data.openedBlocks === 'number' ? { opened_blocks: data.openedBlocks } : {}),
+          ...(typeof data.closedBlocks === 'number' ? { closed_blocks: data.closedBlocks } : {}),
+          ...(typeof data.fileCount === 'number' ? { file_count: data.fileCount } : {}),
+          ...(Array.isArray(data.files)
+            ? { files: data.files.filter((file) => typeof file === 'string').slice(0, 8) }
+            : {}),
+          ...(typeof data.pendingCandidateChars === 'number'
+            ? { pending_candidate_chars: data.pendingCandidateChars }
+            : {}),
+          ...(typeof data.suppressing === 'boolean' ? { suppressing: data.suppressing } : {}),
+          ...(data.shape && typeof data.shape === 'object' ? { shape: data.shape } : {}),
+        },
+        metadata: {
+          diagnostic_name: diagnosticName,
         },
       });
     }
@@ -669,7 +737,7 @@ function buildTraceSafeManifests(args: {
   projectId: string | null | undefined;
   runId: string;
   attachmentsRaw: unknown;
-  producedFilesRaw: unknown;
+  traceObjectFilesRaw: unknown;
 }): TraceSafeManifestResult {
   const attachmentManifest: AttachmentManifestEntry[] = [];
   const artifactManifest: ArtifactManifestEntry[] = [];
@@ -732,8 +800,8 @@ function buildTraceSafeManifests(args: {
     unavailable = true;
   }
 
-  if (Array.isArray(args.producedFilesRaw)) {
-    for (const [index, raw] of args.producedFilesRaw.entries()) {
+  if (Array.isArray(args.traceObjectFilesRaw)) {
+    for (const [index, raw] of args.traceObjectFilesRaw.entries()) {
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
         partial = true;
         continue;
@@ -801,7 +869,7 @@ function buildTraceSafeManifests(args: {
         approved_by: null,
       });
     }
-  } else if (args.producedFilesRaw !== undefined && args.producedFilesRaw !== null) {
+  } else if (args.traceObjectFilesRaw !== undefined && args.traceObjectFilesRaw !== null) {
     unavailable = true;
   }
 
@@ -809,6 +877,45 @@ function buildTraceSafeManifests(args: {
     attachmentManifest,
     artifactManifest,
     completeness: unavailable ? 'unavailable' : partial ? 'partial' : 'complete',
+  };
+}
+
+function traceObjectFilesForTelemetry(traceObjectFilesRaw: unknown, producedFilesRaw: unknown): unknown {
+  return Array.isArray(traceObjectFilesRaw) ? traceObjectFilesRaw : producedFilesRaw;
+}
+
+function buildTraceObjectSummary(args: {
+  traceObjectFilesRaw: unknown;
+  uploaded?: FinalTraceSafeManifests | TraceObjectUploadManifests;
+}): TraceObjectSummary {
+  const files = Array.isArray(args.traceObjectFilesRaw)
+    ? args.traceObjectFilesRaw.filter((item) => item && typeof item === 'object' && !Array.isArray(item)) as Array<Record<string, unknown>>
+    : [];
+  const byReason = (reason: string) =>
+    files.filter((file) => file.traceObjectReason === reason).length;
+  const entries = args.uploaded?.artifactManifest ?? [];
+  const skipReasons: Record<string, number> = {};
+  let uploadedCount = 0;
+  for (const entry of entries) {
+    if (entry.status === 'ok' && entry.stored_in_open_design === true) {
+      uploadedCount += 1;
+      continue;
+    }
+    const reason = entry.reason ?? entry.status;
+    skipReasons[reason] = (skipReasons[reason] ?? 0) + 1;
+  }
+  if (files.length > 0 && entries.length === 0) {
+    skipReasons.object_upload_unavailable = files.length;
+  }
+  return {
+    new_file_count: byReason('new'),
+    modified_file_count: byReason('modified'),
+    recovered_file_count: byReason('recovered'),
+    candidate_file_count: files.length,
+    uploaded_file_count: uploadedCount,
+    skipped_file_count: Math.max(0, entries.length - uploadedCount) +
+      (entries.length === 0 ? files.length : 0),
+    skip_reasons: skipReasons,
   };
 }
 
@@ -851,9 +958,11 @@ export async function reportRunCompletedFromDaemon(
       return deriveLangfuseDeliveryState(prefs, null);
     }
     const installationId = cfg.installationId ?? null;
+    const configuredAmrEnv = agentCliEnvForAgent(cfg.agentCliEnv, 'amr');
 
     let messageContent = '';
     let producedFilesRaw: unknown = undefined;
+    let traceObjectFilesRaw: unknown = undefined;
     let attachmentsRaw: unknown = undefined;
     if (run.conversationId && run.assistantMessageId) {
       try {
@@ -872,6 +981,7 @@ export async function reportRunCompletedFromDaemon(
           messageContent = typeof m.content === 'string' ? m.content : '';
           // listMessages returns producedFiles already parsed (db.ts:965).
           producedFilesRaw = m.producedFiles;
+          traceObjectFilesRaw = traceObjectFilesForTelemetry(m.traceObjectFiles, producedFilesRaw);
           attachmentsRaw = collectPriorUserAttachments(allMessages, assistantIndex);
         }
       } catch (err) {
@@ -933,8 +1043,9 @@ export async function reportRunCompletedFromDaemon(
     const runtime: RuntimeInfo = {
       ...getRuntimeInfo(opts.appVersion ?? null),
       ...(run.clientType ? { clientType: run.clientType } : {}),
+      ...(getDetectedRuntimeVersions(run.agentId) ?? {}),
     };
-    const artifacts = summarizeProducedFiles(producedFilesRaw);
+    const artifacts = summarizeProducedFiles(traceObjectFilesRaw);
     const diagnostics = summarizeRunDiagnosticsForAnalytics({
       events: run.events,
       exitCode: run.exitCode ?? null,
@@ -947,7 +1058,7 @@ export async function reportRunCompletedFromDaemon(
       projectId: run.projectId,
       runId: run.id,
       attachmentsRaw,
-      producedFilesRaw,
+      traceObjectFilesRaw,
     });
     const objectManifestOptions = {
       installationId,
@@ -956,12 +1067,18 @@ export async function reportRunCompletedFromDaemon(
       projectsRoot: path.join(dataDir, 'projects'),
       ...(run.projectMetadata ? { projectMetadata: run.projectMetadata } : {}),
       ...(run.projectAttachmentPaths ? { attachmentPaths: run.projectAttachmentPaths } : {}),
-      artifacts: buildTraceObjectArtifactSources(producedFilesRaw),
+      artifacts: buildTraceObjectArtifactSources(traceObjectFilesRaw),
       prompt: telemetryPrompt,
       prefs,
       ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
     } satisfies Parameters<typeof buildTraceObjectManifests>[0];
-    const buildContext = (finalManifests: FinalTraceSafeManifests): ReportContext => ({
+    const buildContext = (
+      finalManifests: FinalTraceSafeManifests,
+      traceObjectSummary = buildTraceObjectSummary({
+        traceObjectFilesRaw,
+        uploaded: finalManifests,
+      }),
+    ): ReportContext => ({
       installationId,
       projectId: run.projectId ?? '',
       conversationId: run.conversationId ?? '',
@@ -979,6 +1096,16 @@ export async function reportRunCompletedFromDaemon(
         ...(stderr ? { stderr } : {}),
         ...(stdout ? { stdout } : {}),
         diagnostics,
+        retryAttemptCount: run.retryAttemptCount ?? 0,
+        ...(run.retryFinalResult
+          ? { retryFinalResult: run.retryFinalResult }
+          : {}),
+        ...(run.retrySuppressedReason
+          ? { retrySuppressedReason: run.retrySuppressedReason }
+          : {}),
+        ...(run.retryOriginalFailure
+          ? { retryOriginalFailure: run.retryOriginalFailure }
+          : {}),
       },
       message: {
         messageId: run.assistantMessageId ?? '',
@@ -997,6 +1124,7 @@ export async function reportRunCompletedFromDaemon(
         ? { inputTextSnapshotManifest: finalManifests.inputTextSnapshotManifest }
         : {}),
       manifestCompleteness: finalManifests.completeness,
+      traceObjectSummary,
       tools: collectToolCalls(run.events, startedAt, endedAt),
       agentEvents: collectAgentEvents(run.events, startedAt, endedAt, run.agentId),
       eventsSummary: summarizeEvents(run.events, durationMs),
@@ -1015,6 +1143,7 @@ export async function reportRunCompletedFromDaemon(
         buildContext(mergeTraceSafeManifests(manifests, registrationManifests)),
         {
           config: objectRegistrationTelemetryConfig(),
+          deliveryPurpose: 'object-registration',
           ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
         },
       );
@@ -1023,8 +1152,14 @@ export async function reportRunCompletedFromDaemon(
     const uploadedManifests = await buildTraceObjectManifests(objectManifestOptions);
     const finalManifests = mergeTraceSafeManifests(manifests, uploadedManifests);
     return await reportRunCompleted(
-      buildContext(finalManifests),
-      opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {},
+      buildContext(finalManifests, buildTraceObjectSummary({
+        traceObjectFilesRaw,
+        ...(uploadedManifests ? { uploaded: uploadedManifests } : {}),
+      })),
+      {
+        configuredEnv: configuredAmrEnv,
+        ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
+      },
     );
   } catch (err) {
     console.warn('[langfuse-bridge] report failed:', String(err));
@@ -1077,7 +1212,8 @@ export async function reportRunFeedbackFromDaemon(
   // Pre-resolve the sink before claiming `accepted`. Avoids advertising a
   // successful enqueue to callers when there's no Langfuse endpoint
   // configured to ship the score to.
-  const sink = readTelemetrySinkConfig();
+  const configuredAmrEnv = agentCliEnvForAgent(cfg.agentCliEnv, 'amr');
+  const sink = readFeedbackTelemetrySinkConfig(process.env, configuredAmrEnv);
   if (!sink) {
     return { status: 'skipped_no_sink' };
   }
@@ -1097,7 +1233,10 @@ export async function reportRunFeedbackFromDaemon(
   // telemetry, not a client-facing signal.
   void reportRunFeedback(
     ctx,
-    opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {},
+    {
+      configuredEnv: configuredAmrEnv,
+      ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
+    },
   ).catch((err) => {
     console.warn('[langfuse-bridge] feedback report failed:', String(err));
   });

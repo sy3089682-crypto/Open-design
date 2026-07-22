@@ -24,8 +24,14 @@
 // intentionally scoped: only standalone `service_tier` key lines are touched;
 // everything else in config.toml is preserved verbatim.
 //
-// The normalization is idempotent: if the file is absent or every service_tier
-// value is already valid, it is left unchanged.
+// The normalizer also removes nested `[features.*]` tables. Current Codex CLI
+// configs model `[features]` as a map of boolean flags; a nested table makes a
+// flag value a TOML map and the CLI exits with:
+//
+//   invalid type: map, expected a boolean in `features`
+//
+// The normalization is idempotent: if the file is absent, or if no invalid
+// service_tier value or nested features table is present, it is left unchanged.
 
 import { randomBytes } from 'node:crypto';
 import { rename, readFile, unlink, writeFile } from 'node:fs/promises';
@@ -56,10 +62,150 @@ export function resolveCodexConfigPath(
 }
 
 /**
+ * Strip a trailing TOML comment from a line, honoring quoted strings so a `#`
+ * inside a quoted value (e.g. `env_key = "A#B"`) is preserved.
+ */
+function stripTomlComment(line: string): string {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (ch === '"' && !inSingle) inDouble = !inDouble;
+    else if (ch === '#' && !inSingle && !inDouble) return line.slice(0, i);
+  }
+  return line;
+}
+
+/** Read a `key = "value"` (single- or double-quoted) string, or null. */
+function matchQuotedValue(line: string, key: string): string | null {
+  const match = new RegExp(`^${key}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(line);
+  if (!match) return null;
+  const value = (match[1] ?? match[2] ?? '').trim();
+  return value.length > 0 ? value : null;
+}
+
+/**
+ * Resolve the `env_key` of the currently-selected Codex provider from a
+ * config.toml string, or null when there is no custom provider / env_key.
+ *
+ * Codex custom providers name the environment variable holding their API key
+ * via `env_key`, e.g.:
+ *
+ *   model_provider = "azure"
+ *   [model_providers.azure]
+ *   env_key = "AZURE_OPENAI_API_KEY"
+ *
+ * Consumed by the auth probe (`runtimes/auth.ts`) so a working custom-provider
+ * Codex install isn't reported as unauthenticated just because
+ * `codex login status` (a ChatGPT/OpenAI-login check) exits non-zero.
+ *
+ * Deliberately a narrow line scanner rather than a full TOML parse — matching
+ * this module's regex-scoped handling of config.toml (the daemon ships no TOML
+ * parser); it reads only the two fields it needs.
+ */
+export function extractCodexProviderEnvKey(toml: string): string | null {
+  const lines = String(toml || '').split(/\r?\n/);
+
+  // The selected provider is a root-table key, which in TOML must appear before
+  // the first `[table]` header.
+  let provider: string | null = null;
+  for (const raw of lines) {
+    const line = stripTomlComment(raw).trim();
+    if (line.startsWith('[')) break;
+    const value = matchQuotedValue(line, 'model_provider');
+    if (value) {
+      provider = value;
+      break;
+    }
+  }
+  if (!provider) return null;
+
+  // Walk the `[model_providers.<provider>]` table and return its `env_key`.
+  const headerRe =
+    /^\[\s*model_providers\.\s*(?:"([^"]*)"|'([^']*)'|([A-Za-z0-9_.-]+))\s*\]$/;
+  let inSelectedTable = false;
+  for (const raw of lines) {
+    const line = stripTomlComment(raw).trim();
+    if (line.startsWith('[')) {
+      const match = headerRe.exec(line);
+      const name = match ? (match[1] ?? match[2] ?? match[3]) : null;
+      inSelectedTable = name === provider;
+      continue;
+    }
+    if (!inSelectedTable) continue;
+    const value = matchQuotedValue(line, 'env_key');
+    if (value) return value;
+  }
+  return null;
+}
+
+/**
+ * Read the selected Codex provider's `env_key` from the on-disk config.toml
+ * (honoring CODEX_HOME). Returns null when the file is absent/unreadable or
+ * declares no custom provider env_key.
+ */
+export async function readCodexProviderEnvKey(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string | null> {
+  try {
+    const toml = await readFile(resolveCodexConfigPath(env), 'utf8');
+    return extractCodexProviderEnvKey(toml);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The only `service_tier` values the Codex CLI accepts. Anything else makes
  * the CLI exit on config load, so the normalizer removes it.
  */
 const VALID_SERVICE_TIERS = new Set(['fast', 'flex']);
+
+function splitLinesPreservingEndings(content: string): string[] {
+  const lines = content.match(/[^\r\n]*(?:\r\n|\n|\r|$)/g) ?? [];
+  if (lines.at(-1) === '') lines.pop();
+  return lines;
+}
+
+function tableHeaderName(line: string): string | null {
+  const withoutLineEnding = line.replace(/\r\n$|\n$|\r$/, '');
+  const trimmed = withoutLineEnding.trim();
+  const arrayHeader = trimmed.match(/^\[\[([^\]\r\n]+)\]\][^\S\r\n]*(?:#.*)?$/);
+  const arrayHeaderName = arrayHeader?.[1];
+  if (arrayHeaderName) return arrayHeaderName.trim();
+  const tableHeader = trimmed.match(/^\[([^\]\r\n]+)\][^\S\r\n]*(?:#.*)?$/);
+  const tableName = tableHeader?.[1];
+  if (tableName) return tableName.trim();
+  return null;
+}
+
+function removeNestedFeaturesTables(content: string): string | null {
+  const lines = splitLinesPreservingEndings(content);
+  let changed = false;
+  let droppingNestedFeaturesTable = false;
+  const kept: string[] = [];
+
+  for (const line of lines) {
+    const headerName = tableHeaderName(line);
+    if (headerName) {
+      droppingNestedFeaturesTable = headerName.startsWith('features.');
+      if (droppingNestedFeaturesTable) {
+        changed = true;
+        continue;
+      }
+    }
+
+    if (droppingNestedFeaturesTable) {
+      changed = true;
+      continue;
+    }
+
+    kept.push(line);
+  }
+
+  return changed ? kept.join('') : null;
+}
 
 /**
  * Normalize the `service_tier` field in a config.toml string.
@@ -67,6 +213,9 @@ const VALID_SERVICE_TIERS = new Set(['fast', 'flex']);
  * Any standalone `service_tier` key line whose value is not in
  * {@link VALID_SERVICE_TIERS} has its entire line removed (so the Codex CLI
  * uses its built-in default tier). Valid values are left verbatim.
+ *
+ * Any nested `[features.*]` table is also removed because current Codex CLI
+ * configs expect `[features]` entries to be booleans, not maps.
  *
  * Returns `null` when nothing needed to change, otherwise the patched content.
  */
@@ -94,7 +243,7 @@ export function normalizeCodexConfigContent(content: string): string | null {
     /^([^\S\r\n]*)service_tier([^\S\r\n]*=[^\S\r\n]*)(["'])([^"'\r\n]*)\3([^\S\r\n]*(?:#[^\r\n]*)?)(\r?\n|$)/gm;
 
   let changed = false;
-  const patched = content.replace(
+  const serviceTierPatched = content.replace(
     pattern,
     (match: string, _indent, _eq, _quote, value: string) => {
       if (VALID_SERVICE_TIERS.has(value)) {
@@ -107,7 +256,12 @@ export function normalizeCodexConfigContent(content: string): string | null {
     },
   );
 
-  return changed ? patched : null;
+  const featuresPatched = removeNestedFeaturesTables(serviceTierPatched);
+  if (featuresPatched !== null) {
+    changed = true;
+  }
+
+  return changed ? (featuresPatched ?? serviceTierPatched) : null;
 }
 
 /**

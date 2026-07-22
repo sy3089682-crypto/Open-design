@@ -45,11 +45,13 @@
       # Keep in sync with .github/workflows/ci.yml change_scopes
       # nix_validation_required filter.
       daemonWorkspacePaths = [
+        "packages/release"
         "packages/contracts"
         "packages/registry-protocol"
         "packages/agui-adapter"
         "packages/plugin-runtime"
         "packages/sidecar-proto"
+        "packages/launcher-proto"
         "packages/sidecar"
         "packages/platform"
         "packages/diagnostics"
@@ -58,6 +60,7 @@
       # Keep in sync with .github/workflows/ci.yml change_scopes
       # nix_validation_required filter.
       webWorkspacePaths = [
+        "packages/release"
         "packages/components"
         "packages/contracts"
         "packages/host"
