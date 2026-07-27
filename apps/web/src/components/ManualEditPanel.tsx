@@ -1,7 +1,24 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { useT } from '../i18n';
+import { type AlignmentOp } from '../edit-mode/alignment';
 import { emptyManualEditStyles, type ManualEditHistoryEntry, type ManualEditPatch, type ManualEditStyles, type ManualEditTarget } from '../edit-mode/types';
 import { Icon } from './Icon';
+import { ColorPicker } from './ColorPicker';
+
+function parseRotationDeg(t: string): string {
+  const m = (t || '').match(/rotate\((-?[0-9.]+)deg\)/);
+  return m ? m[1]! : '0';
+}
+const alignBtnStyle: CSSProperties = {
+  background: 'none',
+  border: '1px solid var(--separator)',
+  borderRadius: 4,
+  cursor: 'pointer',
+  padding: '2px 6px',
+  fontSize: 14,
+  lineHeight: '18px',
+  color: 'var(--fg)',
+};
 
 export interface ManualEditDraft {
   text: string;
@@ -28,6 +45,8 @@ export function ManualEditPanel({
   error,
   busy,
   resetAvailable = false,
+  selectedCount = 1,
+  onAlign,
   onDraftChange,
   onStyleChange,
   onInvalidStyle,
@@ -52,6 +71,8 @@ export function ManualEditPanel({
   canRedo: boolean;
   busy?: boolean;
   resetAvailable?: boolean;
+  selectedCount?: number;
+  onAlign?: (op: AlignmentOp) => void;
   pageStylesEnabled?: boolean;
   onSelectTarget: (target: ManualEditTarget) => void;
   onDraftChange: (draft: ManualEditDraft) => void;
@@ -161,6 +182,21 @@ export function ManualEditPanel({
             </button>
           ) : null}
         </div>
+        {selectedCount > 1 && onAlign ? (
+          <div role="toolbar" aria-label="Align" style={{ display: 'flex', gap: 2, padding: '4px 8px', borderBottom: '1px solid var(--separator)', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 11, color: 'var(--muted)', padding: '0 4px', display: 'flex', alignItems: 'center' }}>{selectedCount} selected</span>
+            <button type="button" title="Align left" onClick={() => onAlign('align-left')} style={alignBtnStyle}>⟵</button>
+            <button type="button" title="Align center H" onClick={() => onAlign('align-center-h')} style={alignBtnStyle}>⟷</button>
+            <button type="button" title="Align right" onClick={() => onAlign('align-right')} style={alignBtnStyle}>⟶</button>
+            <span style={{ width: 4 }} />
+            <button type="button" title="Align top" onClick={() => onAlign('align-top')} style={alignBtnStyle}>⟰</button>
+            <button type="button" title="Align center V" onClick={() => onAlign('align-center-v')} style={alignBtnStyle}>↕</button>
+            <button type="button" title="Align bottom" onClick={() => onAlign('align-bottom')} style={alignBtnStyle}>⟱</button>
+            <span style={{ width: 4 }} />
+            <button type="button" title="Distribute H" onClick={() => onAlign('distribute-h')} style={alignBtnStyle}>⇥</button>
+            <button type="button" title="Distribute V" onClick={() => onAlign('distribute-v')} style={alignBtnStyle}>⇅</button>
+          </div>
+        ) : null}
         <div className="manual-edit-scroll">
           {targetForInspector ? (
             <>
@@ -693,9 +729,29 @@ function StyleInspector({
       {showBox ? (
       <Section title="BOX">
         <PairRow>
-          <ColorRow label="Fill" value={styles.backgroundColor} onChange={(v) => u('backgroundColor', v)} />
+          <div style={{ display:'flex',alignItems:'center',gap:6 }}>
+            <span style={{ fontSize:11,minWidth:48,color:'var(--muted)' }}>Fill</span>
+            <ColorPicker value={styles.backgroundColor} onChange={(v) => u('backgroundColor', v)} />
+          </div>
           <UnitRow label="Opacity" value={styles.opacity} onChange={(v) => u('opacity', v)} unit="" />
         </PairRow>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: -4, marginBottom: 4 }}>
+          <input type="range" min="0" max="1" step="0.05" value={parseFloat(styles.opacity || '1')} style={{ flex: 1, height: 4 }}
+            onChange={(e) => u('opacity', e.target.value)} />
+          <span style={{ fontSize: 10, color: 'var(--muted)', minWidth: 30 }}>{(parseFloat(styles.opacity || '1') * 100).toFixed(0)}%</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, fontSize: 11 }}>
+          <span>Order</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+            <button title="Send backward (Ctrl+[)" style={alignBtnStyle} onClick={() => u('zIndex', String(Math.max(0, (parseInt(styles.zIndex || '0', 10) || 0) - 1)))}>↓</button>
+            <span style={{ minWidth: 24, textAlign: 'center', color: 'var(--muted)' }}>{styles.zIndex || '0'}</span>
+            <button title="Bring forward (Ctrl+])" style={alignBtnStyle} onClick={() => u('zIndex', String((parseInt(styles.zIndex || '0', 10) || 0) + 1))}>↑</button>
+            <button title="To front (Ctrl+Shift+])" style={alignBtnStyle} onClick={() => u('zIndex', '9999')}>⤒</button>
+            <button title="To back (Ctrl+Shift+[)" style={alignBtnStyle} onClick={() => u('zIndex', '0')}>⤓</button>
+          </div>
+        </div>
+        <div style={{ fontSize: 10, color: 'var(--muted)', marginBottom: 6, paddingLeft: 2 }}>Ctrl+[/] to adjust layer order</div>
+
 
         <QuadRow label="Padding" values={{
           t: styles.paddingTop, r: styles.paddingRight, b: styles.paddingBottom, l: styles.paddingLeft,
@@ -711,9 +767,39 @@ function StyleInspector({
 
         <PairRow>
           <DropdownRow label="Style" value={styles.borderStyle} onChange={(v) => u('borderStyle', v)} options={BORDER_STYLE_OPTS} />
-          <ColorRow label="Border" value={styles.borderColor} onChange={(v) => u('borderColor', v)} compact />
+          <div style={{ display:'flex',alignItems:'center',gap:6 }}>
+            <span style={{ fontSize:11,minWidth:40,color:'var(--muted)' }}>Stroke</span>
+            <ColorPicker value={styles.borderColor} onChange={(v) => u('borderColor', v)} compact />
+          </div>
         </PairRow>
         <UnitRow label="Radius" value={styles.borderRadius} onChange={(v) => u('borderRadius', v)} unit="px" autoUnit />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2, fontSize: 11 }}>
+          <span style={{ color: 'var(--muted)', minWidth: 60 }}>Corners</span>
+          {(['borderTopLeftRadius','borderTopRightRadius','borderBottomRightRadius','borderBottomLeftRadius'] as const).map((cp, ci) => (
+            <input key={cp} type="number" min="0" step="1"
+              value={parseFloat((styles[cp] || '0') || '0') || 0}
+              onChange={(e) => u(cp, e.target.value ? e.target.value + 'px' : '')}
+              style={{ width: 32, padding: '1px 2px', fontSize: 10, background: 'var(--bg-input)', color: 'var(--fg)', border: '1px solid var(--separator)', borderRadius: 3, textAlign: 'center' }} />
+          ))}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+          <span style={{ fontSize: 11, color: 'var(--muted)', minWidth: 60 }}>Rotate</span>
+          <input type="number" min="-360" max="360" step="1" value={parseRotationDeg(styles.transform)}
+            onChange={(e) => u('transform', e.target.value ? 'rotate(' + e.target.value + 'deg)' : '')}
+            style={{ fontSize: 11, flex: 1, maxWidth: 60, background: 'var(--bg-input)', color: 'var(--fg)', border: '1px solid var(--separator)', borderRadius: 4, padding: '2px 4px' }} />
+          <span style={{ fontSize: 10, color: 'var(--muted)' }}>°</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+          <span style={{ fontSize: 11, color: 'var(--muted)', minWidth: 60 }}>Shadow</span>
+          <select value={styles.boxShadow || ''} onChange={(e) => u('boxShadow', e.target.value)}
+            style={{ fontSize: 11, flex: 1, background: 'var(--bg-input)', color: 'var(--fg)', border: '1px solid var(--separator)', borderRadius: 4, padding: '2px 4px' }}>
+            <option value="">None</option>
+            <option value="0 1px 3px rgba(0,0,0,0.12)">Sm</option>
+            <option value="0 4px 6px rgba(0,0,0,0.1)">Md</option>
+            <option value="0 10px 25px rgba(0,0,0,0.15)">Lg</option>
+            <option value="0 20px 50px rgba(0,0,0,0.2)">Xl</option>
+          </select>
+        </div>
       </Section>
       ) : null}
     </div>
