@@ -841,12 +841,15 @@ export function exportReactComponentAsZip(
 // active file's project-relative path; if it lives inside a top-level
 // directory we scope the archive to that directory, otherwise we ask the
 // daemon for the whole project. Falls back to the in-memory single-file
-// ZIP on any failure so the action never silently no-ops.
+// ZIP on plain archive failures so the action never silently no-ops. Project
+// bundle exports must fail fast because the single-file ZIP fallback cannot
+// preserve conversations.
 export async function exportProjectAsZip(opts: {
   projectId: string;
   filePath: string;
   fallbackHtml: string;
   fallbackTitle: string;
+  includeConversations?: boolean;
   versionId?: string;
 }): Promise<void> {
   if (opts.versionId) {
@@ -868,15 +871,21 @@ export async function exportProjectAsZip(opts: {
     }
   }
   const root = archiveRootFromFilePath(opts.filePath);
-  const url = `/api/projects/${encodeURIComponent(opts.projectId)}/archive${
-    root ? `?root=${encodeURIComponent(root)}` : ''
-  }`;
+  const params = new URLSearchParams();
+  if (root) params.set('root', root);
+  if (opts.includeConversations) params.set('includeConversations', '1');
+  const query = params.toString();
+  const url = `/api/projects/${encodeURIComponent(opts.projectId)}/archive${query ? `?${query}` : ''}`;
   try {
     const resp = await fetch(url);
     if (!resp.ok) throw new Error(`archive request failed (${resp.status})`);
     const blob = await resp.blob();
     triggerDownload(blob, archiveFilenameFrom(resp, opts.fallbackTitle, root));
   } catch (err) {
+    if (opts.includeConversations) {
+      console.warn('[exportProjectAsZip] project bundle export failed:', err);
+      throw err;
+    }
     console.warn('[exportProjectAsZip] falling back to single-file ZIP:', err);
     exportAsZip(opts.fallbackHtml, opts.fallbackTitle);
   }
