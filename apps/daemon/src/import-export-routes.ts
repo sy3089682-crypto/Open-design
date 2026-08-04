@@ -63,6 +63,29 @@ export function registerImportRoutes(app: Express, ctx: RegisterImportRoutesDeps
     pruneExpiredImportNonces,
     verifyDesktopImportToken,
   } = ctx.auth;
+
+  /**
+   * When the desktop auth gate is inactive (non-desktop mode), folder import
+   * and working-dir rebinding are privileged operations that should not be
+   * reachable by non-browser local processes. The server.ts origin middleware
+   * already validates browser origins, so a non-empty Origin header proves the
+   * request came from the legitimate web UI rather than a raw HTTP client
+   * (curl, a malicious script, etc.).
+   *
+   * Desktop mode requests are exempt — they go through the HMAC import token
+   * check below.
+   *
+   * Returns an error reason string, or null if the request is authorized.
+   * (issue #5480)
+   */
+  function folderImportAuthorizationReason(req: import('express').Request): string | null {
+    if (isDesktopAuthGateActive()) return null;
+    const origin = req.headers.origin;
+    if (typeof origin !== 'string' || origin.length === 0) {
+      return 'folder import requires a browser origin or desktop auth gate';
+    }
+    return null;
+  }
   const { getProject, insertProject, updateProject } = ctx.projectStore;
   const { insertConversation } = ctx.conversations;
   const { setTabs } = ctx.projectFiles;
@@ -141,6 +164,11 @@ export function registerImportRoutes(app: Express, ctx: RegisterImportRoutesDeps
       const existing = getProject(db, projectId);
       if (!existing) {
         return sendApiError(res, 404, 'PROJECT_NOT_FOUND', 'project not found');
+      }
+      // Non-desktop requests without a browser Origin are rejected (issue #5480).
+      const authReason = folderImportAuthorizationReason(req);
+      if (authReason) {
+        return sendApiError(res, 403, 'FORBIDDEN', authReason);
       }
       const { baseDir, orchestratorWorkspace } = req.body || {};
       if (typeof baseDir !== 'string' || !baseDir.trim()) {
@@ -268,6 +296,11 @@ export function registerImportRoutes(app: Express, ctx: RegisterImportRoutesDeps
 
   app.post('/api/import/folder', async (req, res) => {
     try {
+      // Non-desktop requests without a browser Origin are rejected (issue #5480).
+      const authReason = folderImportAuthorizationReason(req);
+      if (authReason) {
+        return sendApiError(res, 403, 'FORBIDDEN', authReason);
+      }
       const { baseDir, name, skillId, designSystemId, orchestratorWorkspace } = req.body || {};
       if (typeof baseDir !== 'string' || !baseDir.trim()) {
         return sendApiError(res, 400, 'BAD_REQUEST', 'baseDir required');
