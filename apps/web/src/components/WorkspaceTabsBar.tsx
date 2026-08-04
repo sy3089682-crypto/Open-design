@@ -989,8 +989,6 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
       <div className="app-chrome-traffic-space workspace-tabs-traffic" aria-hidden />
       <div
         className={`workspace-tabs-strip${tabsOverflowing ? ' is-overflowing' : ''}`}
-        role="tablist"
-        aria-label="Open workspaces"
         ref={stripRef}
         onDragOver={handleStripDragOver}
         onDrop={handleStripDrop}
@@ -1018,9 +1016,6 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
               key={tab.id}
               className={`workspace-tab${active ? ' is-active' : ''}${isPinned ? ' is-pinned' : ''}${draggingTabId === tab.id ? ' is-dragging' : ''}${dragOverClass}`}
               data-workspace-tab-id={tab.id}
-              role="tab"
-              aria-selected={active}
-              aria-describedby={hoverPreview?.tabId === tab.id ? 'workspace-tab-preview' : undefined}
               draggable={!isPinned && state.tabs.length > 1}
               onDragStart={(event) => handleTabDragStart(tab.id, event)}
               onDragEnd={handleTabDragEnd}
@@ -1030,6 +1025,10 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
               <button
                 type="button"
                 className="workspace-tab__main"
+                role="button"
+                aria-pressed={active}
+                aria-describedby={hoverPreview?.tabId === tab.id ? 'workspace-tab-preview' : undefined}
+                aria-label={`${display.title}${display.meta ? `, ${display.meta}` : ''}`}
                 onClick={() => openTab(tab)}
                 onFocus={(event) => scheduleHoverPreview(tab.id, event.currentTarget.parentElement ?? event.currentTarget)}
                 onBlur={dismissHoverPreview}
@@ -1043,9 +1042,9 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
                 <button
                   type="button"
                   className="workspace-tab__close od-tooltip"
-                  aria-label={t('common.close')}
-                  title={t('common.close')}
-                  data-tooltip={t('common.close')}
+                  aria-label={`${t('common.close')} ${display.title}`}
+                  title={`${t('common.close')} ${display.title}`}
+                  data-tooltip={`${t('common.close')} ${display.title}`}
                   data-tooltip-placement="bottom"
                   onClick={() => closeTab(tab.id)}
                 >
@@ -1107,7 +1106,7 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
                   <span>Open tabs</span>
                   <span>{state.tabs.length}</span>
                 </div>
-                <div className="workspace-tabs-list" role="listbox" aria-label="Open tabs">
+                <div className="workspace-tabs-list" role="list" aria-label="Open tabs">
                   {filteredTabs.length > 0 ? (
                     filteredTabs.map((display) => {
                       const active = display.id === state.activeTabId;
@@ -1115,8 +1114,9 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false 
                         <div
                           key={display.id}
                           className={`workspace-tabs-list__item${active ? ' is-active' : ''}`}
-                          role="option"
-                          aria-selected={active}
+                          role="listitem"
+                          aria-current={active ? 'true' : undefined}
+                          aria-label={`${display.title}${display.meta ? `, ${display.meta}` : ''}`}
                         >
                           <button
                             type="button"
