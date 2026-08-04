@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Dialog, VisuallyHidden } from '@open-design/components';
 import { useT } from '../i18n';
@@ -10,6 +10,7 @@ import {
   recordAmrEntry,
 } from '../analytics/amr-attribution';
 import { amrPlansUrlForProfile } from '../runtime/amr-guidance';
+import { setAmrArtifactUpgradeOptedOut } from '../runtime/amr-artifact-upgrade';
 import { Icon, type IconName } from './Icon';
 import styles from './AmrArtifactUpgradeDialog.module.css';
 
@@ -19,6 +20,10 @@ interface Props {
   installationId: string | null | undefined;
   onClose: () => void;
   onContinue: () => void;
+  /** Fires when the "don't show this again" preference is committed on exit,
+   * so the host can retract any upsell state it already issued (e.g. a home
+   * offer card waiting behind this dialog). */
+  onOptOut?: () => void;
 }
 
 const BENEFITS: ReadonlyArray<{
@@ -69,13 +74,33 @@ export function AmrArtifactUpgradeDialog({
   installationId,
   onClose,
   onContinue,
+  onOptOut,
 }: Props) {
   const t = useT();
   const analytics = useAnalytics();
   const dialogId = useId();
   const titleId = useId();
   const descriptionId = useId();
+  const optOutRef = useRef<HTMLInputElement>(null);
   const [offerCountdown, setOfferCountdown] = useState<OfferCountdown | null>(null);
+
+  // Committed on every exit path (plans, continue, close, Escape) so a checked
+  // box always sticks, mirroring the low-balance warn opt-out. The host is
+  // notified so upsell state issued BEFORE the commit (a home offer card
+  // parked behind this dialog) is retracted instead of resurfacing later.
+  const commitOptOut = () => {
+    if (!optOutRef.current?.checked) return;
+    setAmrArtifactUpgradeOptedOut();
+    onOptOut?.();
+  };
+  const closeDialog = () => {
+    commitOptOut();
+    onClose();
+  };
+  const continueSend = () => {
+    commitOptOut();
+    onContinue();
+  };
 
   useEffect(() => {
     const updateCountdown = () => setOfferCountdown(recurringOfferCountdown(Date.now()));
@@ -159,7 +184,7 @@ export function AmrArtifactUpgradeDialog({
       '_blank',
       'noopener,noreferrer',
     );
-    onClose();
+    closeDialog();
   };
 
   const offerDays = offerCountdown
@@ -176,7 +201,7 @@ export function AmrArtifactUpgradeDialog({
       role="dialog"
       ariaLabelledBy={titleId}
       ariaDescribedBy={descriptionId}
-      onClose={onClose}
+      onClose={closeDialog}
       closeOnEscape
       className={styles.panel}
       backdropClassName={styles.backdrop}
@@ -187,7 +212,7 @@ export function AmrArtifactUpgradeDialog({
         size="icon"
         className={styles.closeButton}
         aria-label={t('common.close')}
-        onClick={onClose}
+        onClick={closeDialog}
         data-testid="amr-artifact-upgrade-close"
       >
         <Icon name="close" size={17} strokeWidth={1.8} />
@@ -240,6 +265,17 @@ export function AmrArtifactUpgradeDialog({
             </li>
           ))}
         </ul>
+        {/* Canonical suppression-dialog placement (macOS alerts, VS Code,
+            JetBrains): the "don't show again" checkbox sits as a quiet meta
+            option ahead of the action stack. */}
+        <label className={styles.optOut}>
+          <input
+            ref={optOutRef}
+            type="checkbox"
+            data-testid="amr-artifact-upgrade-optout"
+          />
+          {t('chat.amrArtifactUpgrade.dontShowAgain')}
+        </label>
         <div className={styles.actions}>
           <Button
             variant="primary"
@@ -255,7 +291,7 @@ export function AmrArtifactUpgradeDialog({
           <Button
             variant="ghost"
             className={styles.later}
-            onClick={onContinue}
+            onClick={continueSend}
             data-testid="amr-artifact-upgrade-later"
           >
             {t('chat.amrArtifactUpgrade.laterCta')}
