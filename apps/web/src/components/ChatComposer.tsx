@@ -63,6 +63,10 @@ import { LibraryPicker } from './LibraryPicker';
 import { FigmaImportModal } from './FigmaImportModal';
 import { FigmaHelpModal } from './FigmaHelpModal';
 import {
+  formatFolderAttachmentSkippedNotice,
+  selectFolderAttachmentFiles,
+} from './folder-attachment-policy';
+import {
   ProjectReferenceModal,
   type ProjectReferenceSelection,
 } from './ProjectReferenceModal';
@@ -144,6 +148,11 @@ function trackedWorkspaceLinkedDirsForContexts(
 type ToolsTab = 'plugins' | 'skills' | 'mcp' | 'import';
 
 type MentionTab = 'all' | 'tabs' | 'files' | 'plugins' | 'skills' | 'mcp' | 'connectors';
+
+const FOLDER_INPUT_PROPS = {
+  webkitdirectory: '',
+  directory: '',
+} satisfies Record<string, string>;
 
 const USER_PLUGIN_SOURCE_KINDS = new Set<PluginSourceKind>([
   'user',
@@ -580,6 +589,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
       () => (draft ?? '').trim().length > 0,
     );
     const fileInputRef = useRef<HTMLInputElement | null>(null);
+    const folderInputRef = useRef<HTMLInputElement | null>(null);
     // The Lexical editor handle — drives text/mention/clear/focus from the
     // host. Replaces the old textareaRef + manual selection plumbing. IME
     // composition guarding now lives inside the editor's command handlers.
@@ -1713,12 +1723,23 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
       return onEnsureProject();
     }
 
-    async function uploadFiles(files: File[]) {
-      if (files.length === 0) return;
-      const id = await ensureProject();
-      if (!id) return;
-      setUploading(true);
+    async function uploadFiles(files: File[], skippedFolderFileCount = 0) {
+      const skippedFolderNotice = skippedFolderFileCount > 0
+        ? ` ${formatFolderAttachmentSkippedNotice(skippedFolderFileCount)}`
+        : '';
+      if (files.length === 0) {
+        if (skippedFolderFileCount > 0) {
+          setUploadError(formatFolderAttachmentSkippedNotice(skippedFolderFileCount));
+        }
+        return;
+      }
       setUploadError(null);
+      const id = await ensureProject();
+      if (!id) {
+        setUploadError('Create or open a project before attaching files.');
+        return;
+      }
+      setUploading(true);
       // Cohort math is identical to the Design Files Upload button; see
       // `analytics/upload-tracking.ts`. v2 doc fires one
       // file_upload_result per surface so this path reports
@@ -1738,10 +1759,12 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
           const detail = result.error ? ` (${result.error})` : '';
           setUploadError(
             uploadedCount > 0
-              ? `Attached ${uploadedCount} file(s), but ${failedCount} failed${detail}.`
-              : `Attachment upload failed for ${failedCount} file(s)${detail}.`,
+              ? `Attached ${uploadedCount} file(s), but ${failedCount} failed${detail}.${skippedFolderNotice}`
+              : `Attachment upload failed for ${failedCount} file(s)${detail}.${skippedFolderNotice}`,
           );
           console.warn('Some attachments failed to upload', result.failed);
+        } else if (skippedFolderFileCount > 0) {
+          setUploadError(`Attached ${result.uploaded.length} file(s).${skippedFolderNotice}`);
         }
         trackFileUploadResult(analytics.track, {
           page_name: 'chat_panel',
@@ -1753,7 +1776,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
         });
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
-        setUploadError(`Attachment upload failed (${detail}).`);
+        setUploadError(`Attachment upload failed (${detail}).${skippedFolderNotice}`);
         trackFileUploadResult(analytics.track, {
           page_name: 'chat_panel',
           area: 'chat_composer',
@@ -2818,6 +2841,20 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
                 e.target.value = '';
               }}
             />
+            <input
+              ref={folderInputRef}
+              data-testid="chat-folder-input"
+              type="file"
+              multiple
+              style={{ display: 'none' }}
+              {...FOLDER_INPUT_PROPS}
+              onChange={(e) => {
+                const files = Array.from(e.target.files ?? []);
+                const { accepted, skippedCount } = selectFolderAttachmentFiles(files);
+                void uploadFiles(accepted, skippedCount);
+                e.target.value = '';
+              }}
+            />
             <ComposerPlusMenu
               triggerTestId="chat-plus-trigger"
               placementPreference="up"
@@ -2894,6 +2931,14 @@ export const ChatComposer = forwardRef<ChatComposerHandle, Props>(
                   element: 'attachment',
                 });
                 fileInputRef.current?.click();
+              }}
+              onAttachFolder={() => {
+                trackChatPanelClick(analytics.track, {
+                  page_name: 'chat_panel',
+                  area: 'chat_panel',
+                  element: 'attachment',
+                });
+                folderInputRef.current?.click();
               }}
               onReferenceProject={() => {
                 trackComposerBar({ element: 'plus_pick', resource_kind: 'workspace', resource_id: 'reference-project' });
