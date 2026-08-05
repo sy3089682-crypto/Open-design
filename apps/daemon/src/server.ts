@@ -727,6 +727,7 @@ import { registerRunRoutes } from './routes/runs.js';
 import { registerTerminalRoutes } from './routes/terminal.js';
 import { createTerminalService } from './terminals.js';
 import { registerSocialShareRoutes } from './routes/social-share.js';
+import { registerStoreScreenshotRoutes } from './routes/store-screenshots.js';
 import { registerOpenDesignPublicMetadataRoutes } from './routes/open-design-public-metadata.js';
 import { registerWhatsNewRoutes } from './routes/whats-new.js';
 import { registerMemoryRoutes } from './routes/memory.js';
@@ -892,6 +893,17 @@ import { createPluginInstallationHelpers, normalizeProjectPluginFolderPath, reso
 import { createPluginShareTaskStore } from './services/plugin-share-tasks.js';
 import { getRouteRegistrationInventory, installRouteRegistrationGuard } from './route-registration-guard.js';
 import { assertServerContextSatisfiesRoutes } from './route-context-contract.js';
+import { resolveProjectStorage } from './storage/project-storage.js';
+import { createStoreScreenshotAssetStore } from './store-screenshots/assets.js';
+import {
+  createStoreScreenshotJobs,
+  reconcileStoreScreenshotJobsOnBoot,
+} from './store-screenshots/jobs.js';
+import { createStoreScreenshotPersistence } from './store-screenshots/persistence.js';
+import { createStoreScreenshotService } from './store-screenshots/service.js';
+import { createStoreScreenshotPlanner } from './store-screenshots/planner.js';
+import { generateStructuredJson } from './structured-json.js';
+import { generateConfiguredJsonTextWithMetadata } from './memory-llm.js';
 import { configureConnectorCredentialStore, connectorService, FileConnectorCredentialStore } from './connectors/service.js';
 import { composioConnectorProvider } from './connectors/composio.js';
 import { configureComposioConfigStore } from './connectors/composio-config.js';
@@ -2148,6 +2160,19 @@ const figmaUpload = multer({
   limits: { fileSize: 200 * 1024 * 1024 },  // community kits run large
 });
 
+const storeScreenshotUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 20 * 1024 * 1024,
+    files: 1,
+    fields: 0,
+    // Busboy emits partsLimit when the counter reaches the configured
+    // threshold. A threshold of 2 therefore permits exactly one file part
+    // and rejects the second part.
+    parts: 2,
+  },
+});
+
 const pluginShareTaskStore = createPluginShareTaskStore({
   randomUUID,
   execCommandViaLoginShell,
@@ -2745,6 +2770,13 @@ export async function startServer({
     console.warn(
       `[media] reconcileMediaTasksOnBoot interrupted ${mediaReconcile.interrupted} task(s), ` +
         `deleted ${mediaReconcile.deleted} expired terminal task(s)`,
+    );
+  }
+  const storeScreenshotJobReconcile = reconcileStoreScreenshotJobsOnBoot(db);
+  if (storeScreenshotJobReconcile.interrupted > 0) {
+    console.warn(
+      `[store-screenshots] interrupted ${storeScreenshotJobReconcile.interrupted} `
+        + 'job(s) after daemon restart',
     );
   }
   mediaTaskStore.mediaTasks.clear();
@@ -6596,7 +6628,12 @@ export async function startServer({
 
   const nodeDeps = { fs, path };
   const idDeps = { randomId, randomUUID };
-  const uploadDeps = { upload, importUpload, handleProjectUpload };
+  const uploadDeps = {
+    upload,
+    importUpload,
+    handleProjectUpload,
+    storeScreenshotUpload,
+  };
   const projectStoreDeps = {
     getProject,
     getWorkspaceProject,
@@ -6717,6 +6754,71 @@ export async function startServer({
     listTabs,
     setTabs,
   };
+  const storeScreenshotStorage = resolveProjectStorage({
+    projectsRoot: PROJECTS_DIR,
+    env: process.env,
+  });
+  const storeScreenshotPersistence = createStoreScreenshotPersistence(
+    db,
+    storeScreenshotStorage,
+  );
+  const storeScreenshotPlanner = createStoreScreenshotPlanner({
+    generateJson: async (request, context) => {
+      const appConfig = await readAppConfig(RUNTIME_DATA_DIR);
+      const chatAgentId =
+        typeof appConfig.agentId === 'string' && appConfig.agentId.trim()
+          ? appConfig.agentId.trim()
+          : undefined;
+      const chatModel = chatAgentId
+        ? appConfig.agentModels?.[chatAgentId]?.model
+        : undefined;
+      const byokProvider = context.byokProvider;
+      return generateStructuredJson(
+        {
+          ...request,
+          ...(!byokProvider && chatAgentId ? { chatAgentId } : {}),
+        },
+        {
+          ...(byokProvider?.apiKey
+            ? { sensitiveValues: [byokProvider.apiKey] }
+            : {}),
+          generateText: (textRequest) => generateConfiguredJsonTextWithMetadata(textRequest, {
+            projectRoot: PROJECT_ROOT,
+            dataDir: RUNTIME_DATA_DIR,
+            ...(!byokProvider && chatAgentId ? { chatAgentId } : {}),
+            chatModel,
+            ...(byokProvider
+              ? {
+                chatProvider: {
+                  provider: byokProvider.protocol,
+                  apiKey: byokProvider.apiKey,
+                  baseUrl: byokProvider.baseUrl,
+                  apiVersion: byokProvider.apiVersion,
+                  requiresApiKey: byokProvider.requiresApiKey,
+                  model: byokProvider.model,
+                },
+              }
+              : {}),
+          }),
+        },
+      );
+    },
+  });
+  const storeScreenshotJobs = createStoreScreenshotJobs({
+    db,
+    persistence: storeScreenshotPersistence,
+    projectStorage: storeScreenshotStorage,
+    createId: randomUUID,
+    planner: storeScreenshotPlanner,
+  });
+  const storeScreenshots = createStoreScreenshotService({
+    persistence: storeScreenshotPersistence,
+    assets: createStoreScreenshotAssetStore(db, storeScreenshotStorage),
+    projectStorage: storeScreenshotStorage,
+    createId: randomUUID,
+    generate: storeScreenshotJobs,
+    jobs: storeScreenshotJobs,
+  });
   const conversationDeps = {
     insertConversation,
     getConversation,
@@ -7167,6 +7269,13 @@ export async function startServer({
           },
         }
       : {}),
+  });
+  registerStoreScreenshotRoutes(app, {
+    db,
+    http: httpDeps,
+    projectStore: projectStoreDeps,
+    uploads: uploadDeps,
+    storeScreenshots,
   });
   registerTerminalRoutes(app, {
     db,
@@ -13830,6 +13939,7 @@ export async function startServer({
     agents: agentDeps,
     critique: critiqueDeps,
     openDesignPublicMetadata,
+    storeScreenshots,
     lifecycle: { isDaemonShuttingDown: () => daemonShuttingDown },
   });
 

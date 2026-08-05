@@ -1,6 +1,8 @@
 import type { Dict } from "../types";
+import { storeScreenshotEnglishFallback } from '../store-screenshot-fallback';
 
 export const zhTW: Dict = {
+  ...storeScreenshotEnglishFallback,
   'invite.header.eyebrow': "團隊邀請",
   'invite.loading': "正在載入邀請…",
   'invite.landing.title': "加入團隊",

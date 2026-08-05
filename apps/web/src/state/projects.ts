@@ -14,6 +14,7 @@ import type {
   ChatSessionMode,
   CreateConversationRequest,
   CreateDesignSystemProjectFromProjectResponse,
+  CreateProjectRequest,
   DuplicateProjectResponse,
   CreatePluginShareProjectResponse,
   CreateTerminalRequest,
@@ -32,6 +33,11 @@ import type {
   WorkspaceProjectsResponse,
 } from '@open-design/contracts';
 import { randomUUID } from '../utils/uuid';
+import {
+  createStoreScreenshotDocument,
+  fetchStoreScreenshotDocument,
+  StoreScreenshotApiError,
+} from '../features/store-screenshots/api';
 import { markProjectDisplaySnapshotsDirty } from './project-display-cache';
 import {
   workspaceIdentityCacheKey,
@@ -474,67 +480,237 @@ export async function getProjectDetail(
   }
 }
 
-export async function createProject(input: {
-  name: string;
-  projectLocationId?: string;
+type CreateProjectInput = Omit<CreateProjectRequest, 'skillId' | 'designSystemId'> & {
   skillId: string | null;
   designSystemId: string | null;
-  pendingPrompt?: string;
-  metadata?: ProjectMetadata;
-  conversationMode?: ChatSessionMode;
-  // Plan §3.A1 / spec §11.5 — POST /api/projects accepts a pluginId
-  // (or pre-applied snapshot id) to resolve and pin a plugin to the new
-  // project. Used by the PluginLoopHome flow on Home.
-  pluginId?: string;
-  appliedPluginSnapshotId?: string;
-  pluginInputs?: Record<string, unknown>;
   workspaceContext?: WorkspaceCollabContext | null;
-}): Promise<{ project: Project; conversationId: string; appliedPluginSnapshotId?: string }> {
-  try {
-    // `randomUUID` falls back to `crypto.getRandomValues` / `Math.random`
-    // when `crypto.randomUUID` is unavailable. Open Design served over
-    // plain HTTP on a LAN IP (Docker / unRAID self-hosting) is a
-    // non-secure context, where `crypto.randomUUID` is undefined and
-    // calling it directly throws — the surrounding try/catch then turns
-    // the Create button into a silent no-op (issue #849).
-    const id = randomUUID();
-    const resp = await fetch('/api/projects', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(input.workspaceContext ? workspaceProjectHeaders(input.workspaceContext) : {}),
-      },
-      body: JSON.stringify({ id, ...omitWorkspaceContext(input) }),
-    });
-    if (!resp.ok) {
-      let message = 'Could not create project';
-      try {
-        const body = await resp.json() as { error?: unknown };
-        if (
-          body.error &&
-          typeof body.error === 'object' &&
-          'message' in body.error &&
-          typeof body.error.message === 'string' &&
-          body.error.message.trim()
-        ) {
-          message = body.error.message;
+};
+
+interface CreateProjectResult {
+  project: Project;
+  conversationId: string;
+  appliedPluginSnapshotId?: string;
+}
+
+interface StoreScreenshotCreationRecord {
+  result?: CreateProjectResult;
+  inFlight?: Promise<CreateProjectResult>;
+  expiresAt: number;
+}
+
+const STORE_SCREENSHOT_RECOVERY_TTL_MS = 5 * 60 * 1_000;
+const MAX_STORE_SCREENSHOT_RECOVERY_RECORDS = 32;
+
+const pendingStoreScreenshotProjects = new Map<
+  string,
+  StoreScreenshotCreationRecord
+>();
+
+function canonicalizeJson(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeJson);
+  }
+  if (value && typeof value === 'object') {
+    return Object.keys(value)
+      .sort()
+      .reduce<Record<string, unknown>>((result, key) => {
+        const nextValue = (value as Record<string, unknown>)[key];
+        if (nextValue !== undefined) {
+          result[key] = canonicalizeJson(nextValue);
         }
-      } catch {
-        // Keep the generic fallback when the error body is absent or invalid.
-      }
-      throw new Error(message);
+        return result;
+      }, {});
+  }
+  return value;
+}
+
+function storeScreenshotCreationKey(input: CreateProjectInput): string | null {
+  if (input.metadata?.intent !== 'store-screenshot') return null;
+  const requestValue = JSON.parse(JSON.stringify(input)) as unknown;
+  return JSON.stringify(canonicalizeJson(requestValue));
+}
+
+function deleteExpiredStoreScreenshotRecoveryRecords(now: number): void {
+  for (const [key, record] of pendingStoreScreenshotProjects) {
+    if (!record.inFlight && record.expiresAt <= now) {
+      pendingStoreScreenshotProjects.delete(key);
     }
-    const created = (await resp.json()) as {
-      project: Project;
-      conversationId: string;
-      appliedPluginSnapshotId?: string;
-    };
-    // Preserve the exact Workspace authority used by this create request.
-    // `useProjectCollab` may use this only to skip the initial status-unknown
-    // read-only window; another Workspace with the same project id must not
-    // inherit the signal.
-    markProjectCreatedByViewer(created.project.id, input.workspaceContext ?? null);
-    return created;
+  }
+}
+
+function touchStoreScreenshotRecoveryRecord(
+  key: string,
+  record: StoreScreenshotCreationRecord,
+  now: number,
+): void {
+  record.expiresAt = now + STORE_SCREENSHOT_RECOVERY_TTL_MS;
+  pendingStoreScreenshotProjects.delete(key);
+  pendingStoreScreenshotProjects.set(key, record);
+}
+
+function enforceStoreScreenshotRecoveryCapacity(): void {
+  if (
+    pendingStoreScreenshotProjects.size
+    <= MAX_STORE_SCREENSHOT_RECOVERY_RECORDS
+  ) {
+    return;
+  }
+  for (const [key, record] of pendingStoreScreenshotProjects) {
+    if (
+      pendingStoreScreenshotProjects.size
+      <= MAX_STORE_SCREENSHOT_RECOVERY_RECORDS
+    ) {
+      break;
+    }
+    if (!record.inFlight) {
+      pendingStoreScreenshotProjects.delete(key);
+    }
+  }
+}
+
+async function initializeStoreScreenshotProject(
+  result: CreateProjectResult,
+  input: CreateProjectInput,
+  recovering: boolean,
+): Promise<void> {
+  if (input.metadata?.intent !== 'store-screenshot' || !input.designSystemId) return;
+  if (recovering) {
+    try {
+      await fetchStoreScreenshotDocument(result.project.id);
+      return;
+    } catch (error) {
+      if (
+        !(error instanceof StoreScreenshotApiError)
+        || error.status !== 404
+        || error.code !== 'DOCUMENT_NOT_FOUND'
+      ) {
+        throw error;
+      }
+    }
+  }
+  await createStoreScreenshotDocument(result.project.id, {
+    product: {
+      name: input.name,
+      summary: '',
+      audience: '',
+      features: [],
+    },
+    designSystemId: input.designSystemId,
+    templateId: 'minimal-center',
+    pageCount: 4,
+    platforms: ['appStore', 'googlePlay'],
+  });
+}
+
+async function postProject(input: CreateProjectInput): Promise<CreateProjectResult> {
+  // `randomUUID` falls back to `crypto.getRandomValues` / `Math.random`
+  // when `crypto.randomUUID` is unavailable. Open Design served over
+  // plain HTTP on a LAN IP (Docker / unRAID self-hosting) is a
+  // non-secure context, where `crypto.randomUUID` is undefined and
+  // calling it directly throws — the surrounding try/catch then turns
+  // the Create button into a silent no-op (issue #849).
+  const id = randomUUID();
+  const resp = await fetch('/api/projects', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(input.workspaceContext ? workspaceProjectHeaders(input.workspaceContext) : {}),
+    },
+    body: JSON.stringify({ id, ...omitWorkspaceContext(input) }),
+  });
+  if (!resp.ok) {
+    let message = 'Could not create project';
+    try {
+      const body = await resp.json() as { error?: unknown };
+      if (
+        body.error &&
+        typeof body.error === 'object' &&
+        'message' in body.error &&
+        typeof body.error.message === 'string' &&
+        body.error.message.trim()
+      ) {
+        message = body.error.message;
+      }
+    } catch {
+      // Keep the generic fallback when the error body is absent or invalid.
+    }
+    throw new Error(message);
+  }
+  const created = (await resp.json()) as CreateProjectResult;
+  // Preserve the exact Workspace authority used by this create request.
+  // `useProjectCollab` may use this only to skip the initial status-unknown
+  // read-only window; another Workspace with the same project id must not
+  // inherit the signal.
+  markProjectCreatedByViewer(created.project.id, input.workspaceContext ?? null);
+  return created;
+}
+
+async function runStoreScreenshotCreation(
+  record: StoreScreenshotCreationRecord,
+  input: CreateProjectInput,
+): Promise<CreateProjectResult> {
+  const recovering = record.result !== undefined;
+  if (!record.result) {
+    record.result = await postProject(input);
+  }
+  await initializeStoreScreenshotProject(record.result, input, recovering);
+  return record.result;
+}
+
+export async function createProject(input: CreateProjectInput): Promise<CreateProjectResult> {
+  try {
+    if (input.metadata?.intent === 'store-screenshot' && !input.designSystemId) {
+      throw new Error('A design system is required for store screenshot projects');
+    }
+    const recoveryKey = storeScreenshotCreationKey(input);
+    if (!recoveryKey) return await postProject(input);
+
+    const now = Date.now();
+    deleteExpiredStoreScreenshotRecoveryRecords(now);
+    let record = pendingStoreScreenshotProjects.get(recoveryKey);
+    if (record) {
+      touchStoreScreenshotRecoveryRecord(recoveryKey, record, now);
+    }
+    if (record?.inFlight) {
+      enforceStoreScreenshotRecoveryCapacity();
+      return await record.inFlight;
+    }
+    if (!record) {
+      record = {
+        expiresAt: now + STORE_SCREENSHOT_RECOVERY_TTL_MS,
+      };
+      pendingStoreScreenshotProjects.set(recoveryKey, record);
+    }
+
+    const operation = Promise.resolve().then(
+      () => runStoreScreenshotCreation(record, input),
+    );
+    record.inFlight = operation;
+    enforceStoreScreenshotRecoveryCapacity();
+    try {
+      const result = await operation;
+      if (pendingStoreScreenshotProjects.get(recoveryKey) === record) {
+        pendingStoreScreenshotProjects.delete(recoveryKey);
+      }
+      return result;
+    } catch (error) {
+      if (pendingStoreScreenshotProjects.get(recoveryKey) === record) {
+        record.inFlight = undefined;
+        if (!record.result) {
+          pendingStoreScreenshotProjects.delete(recoveryKey);
+        } else {
+          const failureTime = Date.now();
+          deleteExpiredStoreScreenshotRecoveryRecords(failureTime);
+          touchStoreScreenshotRecoveryRecord(
+            recoveryKey,
+            record,
+            failureTime,
+          );
+          enforceStoreScreenshotRecoveryCapacity();
+        }
+      }
+      throw error;
+    }
   } catch (err) {
     throw err instanceof Error ? err : new Error('Could not create project');
   }

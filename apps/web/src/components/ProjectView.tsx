@@ -294,6 +294,7 @@ import {
   type BrowserOpenRequest,
   type FileRefreshResult,
 } from './FileWorkspace';
+import { StoreScreenshotWorkspace } from '../features/store-screenshots/StoreScreenshotWorkspace';
 import {
   type PluginFolderAgentAction,
 } from './design-files/pluginFolderActions';
@@ -10469,6 +10470,7 @@ export function ProjectView({
   // pipeline; this hook only governs whether the web layer renders the
   // resulting SSE stream.
   const critiqueTheaterEnabled = useCritiqueTheaterEnabled();
+  const byokOpenCodeProvider = byokOpenCodeProviderFromConfig(config);
 
   // CLI / agent selector lives below the chat conversation (composer footer),
   // not in the top-right header.
@@ -10822,6 +10824,13 @@ export function ProjectView({
             />
           )
         ) : null}
+        {currentProject.metadata?.intent === 'store-screenshot' ? (
+          <StoreScreenshotWorkspace
+            projectId={project.id}
+            aiGenerationEnabled={Boolean(byokOpenCodeProvider)}
+            byokProvider={byokOpenCodeProvider}
+          />
+        ) : (
         <FileWorkspace
           projectId={project.id}
           projectName={currentProject.name}
@@ -10923,6 +10932,7 @@ export function ProjectView({
           onLaunchTerminalAuth={handleLaunchAntigravityOauth}
           conversationId={activeConversationId}
         />
+        )}
       </div>
       {contextPluginDetails ? (
         <PluginDetailsModal
