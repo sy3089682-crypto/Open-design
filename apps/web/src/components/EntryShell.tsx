@@ -2046,6 +2046,7 @@ function OnboardingView({
   } | null>(null);
   const cliRefreshPendingTokenRef = useRef<number | null>(null);
   const amrLoginPollCancelledRef = useRef(false);
+  const mountedRef = useRef(true);
   const amrLoginStartPendingRef = useRef(false);
   const amrLoginCancelRequestedRef = useRef(false);
   const amrAuthAttemptIdRef = useRef<string | null>(null);
@@ -2170,7 +2171,9 @@ function OnboardingView({
             : null;
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       amrLoginPollCancelledRef.current = true;
       agentRevealTimersRef.current.forEach((timer) => clearTimeout(timer));
       agentRevealTimersRef.current = [];
@@ -2904,11 +2907,11 @@ function OnboardingView({
         setAmrLoginError(loginResult.error || t('settings.amrLoginErrorCompact'));
         return;
       }
-      if (await pollAmrLoginCompletion()) {
+      if (await pollAmrLoginCompletion() && mountedRef.current) {
         setStep((current) => current + 1);
       }
     } finally {
-      setAmrLoginPending(false);
+      if (mountedRef.current) setAmrLoginPending(false);
     }
   }
 
@@ -2969,12 +2972,13 @@ function OnboardingView({
 
   async function pollAmrLoginCompletion(): Promise<boolean> {
     const startedAt = Date.now();
-    while (!amrLoginPollCancelledRef.current) {
+    while (!amrLoginPollCancelledRef.current && mountedRef.current) {
       await new Promise((resolve) =>
         window.setTimeout(resolve, AMR_LOGIN_POLL_INTERVAL_MS),
       );
-      if (amrLoginPollCancelledRef.current) return false;
+      if (amrLoginPollCancelledRef.current || !mountedRef.current) return false;
       const nextStatus = await fetchVelaLoginStatus();
+      if (!mountedRef.current) return false;
       if (nextStatus) setAmrStatus(nextStatus);
       const authAttemptId = amrAuthAttemptIdRef.current;
       if (nextStatus && authAttemptId) {

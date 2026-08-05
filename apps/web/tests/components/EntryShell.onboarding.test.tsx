@@ -280,6 +280,7 @@ function openLocalRuntimeSetup() {
 
 afterEach(() => {
   cleanup();
+  vi.clearAllTimers();
   globalThis.fetch = originalFetch;
   globalThis.ResizeObserver = originalResizeObserver;
   vi.useRealTimers();
@@ -780,6 +781,9 @@ describe('EntryShell onboarding Open Design AMR runtime', () => {
       if (url.endsWith('/api/integrations/vela/login') && init?.method === 'POST') {
         return jsonResponse({ pid: 123 }, 202);
       }
+      if (url.endsWith('/api/integrations/vela/login/cancel') && init?.method === 'POST') {
+        return jsonResponse({ canceled: true, pids: [] });
+      }
       throw new Error(`unexpected fetch: ${url}`);
     });
     globalThis.fetch = fetchMock as typeof fetch;
@@ -817,6 +821,10 @@ describe('EntryShell onboarding Open Design AMR runtime', () => {
     expect(screen.getByText('Signing in…')).toBeTruthy();
     expect(props.onCompleteOnboarding).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: /Cancel sign-in/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Cancel sign-in/i }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(AMR_LOGIN_POLL_INTERVAL_MS);
+    });
   });
 
   it('shows daemon startup errors when AMR sign-in fails immediately', async () => {
@@ -852,24 +860,30 @@ describe('EntryShell onboarding Open Design AMR runtime', () => {
       if (url.endsWith('/api/integrations/vela/login') && init?.method === 'POST') {
         return jsonResponse({ pid: 123 }, 202);
       }
+      if (url.endsWith('/api/integrations/vela/login/cancel') && init?.method === 'POST') {
+        return jsonResponse({ canceled: true, pids: [] });
+      }
       throw new Error(`unexpected fetch: ${url}`);
     });
     globalThis.fetch = fetchMock as typeof fetch;
     renderOnboarding();
 
     const signIn = await findCloudSignInButton();
+    vi.useFakeTimers();
     fireEvent.click(signIn);
     await act(async () => {});
     expect(screen.getByText('Signing in…')).toBeTruthy();
     expect(signIn.hasAttribute('disabled')).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: /Cancel sign-in/i }));
-    await act(async () => {});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(AMR_LOGIN_POLL_INTERVAL_MS);
+    });
 
     expect(screen.queryByText('Signing in…')).toBeNull();
     // The landing CTA returns to its signed-out copy and is enabled again,
     // and the secondary runtime links are available once more.
-    const cloudButton = await screen.findByRole('button', {
+    const cloudButton = screen.getByRole('button', {
       name: /Sign in to Open Design/i,
     });
     expect(cloudButton.hasAttribute('disabled')).toBe(false);
@@ -883,6 +897,10 @@ describe('EntryShell onboarding Open Design AMR runtime', () => {
         String(input).endsWith('/api/integrations/vela/login') && init?.method === 'POST',
     );
     expect(loginCalls).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: /Cancel sign-in/i }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(AMR_LOGIN_POLL_INTERVAL_MS);
+    });
   });
 
   it('preserves a pre-start cancel when the status refresh rejects', async () => {
