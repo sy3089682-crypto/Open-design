@@ -191,6 +191,12 @@ export const KNOWN_PROVIDERS: KnownProvider[] = [
     preferredModels: ['gpt-4o', 'gpt-4o-mini', 'o3', 'o4-mini'],
   },
   {
+    label: 'Agnes AI',
+    protocol: 'openai',
+    baseUrl: 'https://apihub.agnes-ai.com/v1',
+    preferredModels: ['agnes-2.0-flash'],
+  },
+  {
     label: 'Atlas Cloud',
     protocol: 'openai',
     baseUrl: 'https://api.atlascloud.ai/v1',
@@ -505,6 +511,7 @@ export interface ByokProviderPresetConfig {
 const BYOK_PROVIDER_PRESET_SPECS = [
   { id: 'anthropic', title: 'Anthropic', providerLabel: 'Anthropic (Claude)' },
   { id: 'openai', title: 'OpenAI', providerLabel: 'OpenAI' },
+  { id: 'agnes-ai', title: 'Agnes AI', providerLabel: 'Agnes AI' },
   { id: 'atlascloud', title: 'Atlas Cloud', providerLabel: 'Atlas Cloud' },
   { id: 'google-ai-studio', title: 'Google Gemini', providerLabel: 'Google Gemini' },
   { id: 'ollama', title: 'Ollama Cloud', providerLabel: 'Ollama Cloud (managed)' },
@@ -1034,6 +1041,19 @@ export function saveConfig(config: AppConfig): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitized));
 }
 
+// Protocols the daemon may persist through `od config byok`; anything else
+// in daemon metadata is treated as stale/malformed and ignored during merge.
+const DAEMON_BYOK_PROTOCOLS: readonly ApiProtocol[] = [
+  'anthropic',
+  'openai',
+  'azure',
+  'google',
+  'ollama',
+  'senseaudio',
+  'aihubmix',
+  'bedrock',
+];
+
 /**
  * Onboarding completion is a one-way ratchet: once either side of the
  * local/daemon pair has recorded it, the merge keeps it.
@@ -1156,6 +1176,23 @@ export function mergeDaemonConfig(
   }
   if (daemonConfig.defaultProjectLocationId !== undefined) {
     next.defaultProjectLocationId = daemonConfig.defaultProjectLocationId ?? 'default';
+  }
+  // Daemon BYOK metadata is authoritative during bootstrap so an
+  // `od config byok set` selection survives a web reload. The metadata is
+  // deliberately non-secret: applying it must never import an API key; the
+  // browser keeps its endpoint-scoped key draft untouched. An explicit
+  // daemon `null` (from `od config byok clear` or a daemon-mode save) is
+  // authoritative too and falls back to daemon mode.
+  if (daemonConfig.byokProvider !== undefined) {
+    const provider = daemonConfig.byokProvider;
+    if (provider && DAEMON_BYOK_PROTOCOLS.includes(provider.protocol as ApiProtocol)) {
+      next.mode = 'api';
+      next.apiProtocol = provider.protocol as ApiProtocol;
+      next.baseUrl = provider.baseUrl;
+      next.model = provider.model;
+    } else if (provider === null) {
+      next.mode = 'daemon';
+    }
   }
   return next;
 }
@@ -1282,6 +1319,13 @@ export async function syncConfigToDaemon(
     customInstructions: config.customInstructions ?? null,
     projectLocations: config.projectLocations ?? [],
     defaultProjectLocationId: config.defaultProjectLocationId ?? 'default',
+    byokProvider: config.mode === 'api' && config.apiProtocol && config.baseUrl && config.model
+      ? {
+        protocol: config.apiProtocol,
+        baseUrl: config.baseUrl,
+        model: config.model,
+      }
+      : null,
   };
   try {
     const response = await fetch('/api/app-config', {

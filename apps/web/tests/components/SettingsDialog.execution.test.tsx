@@ -613,6 +613,7 @@ describe('SettingsDialog execution settings BYOK interactions', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it('collapses the settings sidebar and toggles fullscreen from dialog chrome', () => {
@@ -723,6 +724,17 @@ describe('SettingsDialog execution settings BYOK interactions', () => {
       'https://api.deepseek.com',
     );
 
+    fireEvent.click(screen.getByRole('tab', { name: 'Agnes AI' }));
+
+    expect(apiKeyInput.value).toBe('');
+    expect(apiKeyInput.type).toBe('password');
+    expect((screen.getByLabelText('Base URL') as HTMLInputElement).value).toBe(
+      'https://apihub.agnes-ai.com/v1',
+    );
+    expect(screen.getByRole('combobox', { name: 'Model' }).textContent).toContain('agnes-2.0-flash');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'DeepSeek' }));
+
     fireEvent.change(apiKeyInput, { target: { value: 'sk-deepseek-provider' } });
     fireEvent.click(screen.getByRole('tab', { name: 'OpenAI' }));
 
@@ -733,6 +745,161 @@ describe('SettingsDialog execution settings BYOK interactions', () => {
 
     expect(apiKeyInput.value).toBe('sk-deepseek-provider');
     expect(apiKeyInput.type).toBe('password');
+  });
+
+  it('does not send the active OpenAI draft to Agnes from the Gateway preset picker', async () => {
+    const sentinelApiKey = 'settings-provider-sentinel';
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      if (input.toString() === '/api/memory') {
+        return new Response(JSON.stringify({ enabled: true, memories: [], extraction: null }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (input.toString() === '/api/test/connection') {
+        return new Response(JSON.stringify({
+          ok: true,
+          kind: 'ok',
+          latencyMs: 10,
+          model: 'agnes-2.0-flash',
+          sample: 'Connected',
+        }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error(`unexpected fetch: ${input.toString()}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderSettingsDialog({
+      apiProtocol: 'openai',
+      apiKey: sentinelApiKey,
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4o',
+      apiProviderBaseUrl: 'https://api.openai.com/v1',
+    });
+
+    selectGatewayPreset('OpenAI');
+    expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe(sentinelApiKey);
+
+    selectGatewayPreset('Agnes AI');
+    fetchMock.mockClear();
+    fetchProviderModelsMock.mockClear();
+    fireEvent.blur(screen.getByLabelText('API key'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+
+    const connectionRequestBodies = fetchMock.mock.calls
+      .filter(([input]) => input.toString() === '/api/test/connection')
+      .map(([, init]) => JSON.parse(String(init?.body ?? '{}')));
+    const modelRequestBodies = fetchProviderModelsMock.mock.calls.map(([input]) => input);
+
+    expect({
+      apiKey: (screen.getByLabelText('API key') as HTMLInputElement).value,
+      modelRequestBodies,
+      connectionRequestBodies,
+    }).toEqual({
+      apiKey: '',
+      modelRequestBodies: [],
+      connectionRequestBodies: [],
+    });
+    expect(JSON.stringify({ modelRequestBodies, connectionRequestBodies })).not.toContain(sentinelApiKey);
+  });
+
+  it('sends only the restored Agnes draft in automatic Gateway requests', async () => {
+    const sourceSentinel = 'FAKE_OPENAI_SOURCE_SENTINEL';
+    const agnesPlaceholder = 'FAKE_AGNES_DRAFT_PLACEHOLDER';
+    const agnesBaseUrl = 'https://apihub.agnes-ai.com/v1';
+    const agnesModel = 'agnes-2.0-flash';
+    const providerModels = await vi.importActual<
+      typeof import('../../src/providers/provider-models')
+    >('../../src/providers/provider-models');
+    fetchProviderModelsMock.mockImplementation(providerModels.fetchProviderModels);
+    vi.useFakeTimers();
+
+    const modelRequestBodies: Array<Record<string, unknown>> = [];
+    const connectionRequestBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url === '/api/memory') {
+        return new Response(JSON.stringify({ enabled: true, memories: [], extraction: null }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === '/api/provider/models') {
+        modelRequestBodies.push(JSON.parse(String(init?.body ?? '{}')));
+        return new Response(JSON.stringify({
+          ok: true,
+          kind: 'success',
+          latencyMs: 1,
+          models: [{ id: agnesModel, label: 'Agnes test model' }],
+        }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url === '/api/test/connection') {
+        connectionRequestBodies.push(JSON.parse(String(init?.body ?? '{}')));
+        return new Response(JSON.stringify({
+          ok: true,
+          kind: 'ok',
+          latencyMs: 2,
+          model: agnesModel,
+          sample: 'Connected in test',
+        }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderSettingsDialog({
+      apiProtocol: 'openai',
+      apiKey: sourceSentinel,
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4o',
+      apiProviderBaseUrl: 'https://api.openai.com/v1',
+      byokProviderConfigDrafts: {
+        [`openai:${agnesBaseUrl}`]: {
+          apiConfig: {
+            apiKey: agnesPlaceholder,
+            baseUrl: agnesBaseUrl,
+            model: agnesModel,
+            apiProviderBaseUrl: agnesBaseUrl,
+          },
+        },
+      },
+    });
+
+    selectGatewayPreset('Agnes AI');
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    for (let attempt = 0; attempt < 3 && connectionRequestBodies.length === 0; attempt += 1) {
+      await act(async () => {
+        await vi.runOnlyPendingTimersAsync();
+      });
+    }
+
+    expect(modelRequestBodies.length).toBeGreaterThanOrEqual(1);
+    expect(connectionRequestBodies.length).toBeGreaterThanOrEqual(1);
+    for (const body of [...modelRequestBodies, ...connectionRequestBodies]) {
+      expect(body).toMatchObject({
+        protocol: 'openai',
+        baseUrl: agnesBaseUrl,
+        apiKey: agnesPlaceholder,
+      });
+    }
+    expect(connectionRequestBodies).toEqual(expect.arrayContaining([
+      expect.objectContaining({ mode: 'provider', model: agnesModel }),
+    ]));
+    expect(JSON.stringify({ modelRequestBodies, connectionRequestBodies }))
+      .not.toContain(sourceSentinel);
   });
 
   it('shows configured status from provider-scoped drafts for same-protocol presets', () => {

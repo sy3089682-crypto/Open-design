@@ -23,6 +23,18 @@ const store = new Map<string, string>();
 const originalFetch = globalThis.fetch;
 
 describe('KNOWN_PROVIDERS', () => {
+  it('derives the selectable Agnes AI preset with its OpenAI-compatible values', () => {
+    const agnesPresets = BYOK_PROVIDER_PRESETS.filter((preset) => preset.id === 'agnes-ai');
+
+    expect(agnesPresets).toEqual([{
+      id: 'agnes-ai',
+      title: 'Agnes AI',
+      protocol: 'openai',
+      baseUrl: 'https://apihub.agnes-ai.com/v1',
+      preferredModels: ['agnes-2.0-flash'],
+    }]);
+  });
+
   it('includes separate SiliconFlow CN and Global presets', () => {
     expect(
       KNOWN_PROVIDERS.filter((provider) => provider.label.startsWith('SiliconFlow')),
@@ -242,6 +254,51 @@ describe('syncConfigToDaemon', () => {
       allowSilentUpdates: true,
     });
   });
+
+  it('syncs the non-secret BYOK provider selection without leaking the browser API key', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await syncConfigToDaemon({
+      ...DEFAULT_CONFIG,
+      mode: 'api',
+      apiProtocol: 'openai',
+      apiKey: 'browser-only-key',
+      baseUrl: 'https://apihub.agnes-ai.com/v1',
+      model: 'agnes-2.0-flash',
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    const body = JSON.parse(String(init.body));
+    expect(body.byokProvider).toEqual({
+      protocol: 'openai',
+      baseUrl: 'https://apihub.agnes-ai.com/v1',
+      model: 'agnes-2.0-flash',
+    });
+    expect(JSON.stringify(body)).not.toContain('browser-only-key');
+  });
+
+  it('clears the stored BYOK provider when the config is not in API mode', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await syncConfigToDaemon({
+      ...DEFAULT_CONFIG,
+      mode: 'daemon',
+      apiProtocol: 'openai',
+      baseUrl: 'https://apihub.agnes-ai.com/v1',
+      model: 'agnes-2.0-flash',
+    });
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(JSON.parse(String(init.body)).byokProvider).toBeNull();
+  });
 });
 
 describe('syncMediaProvidersToDaemon', () => {
@@ -425,6 +482,68 @@ describe('mergeDaemonConfig', () => {
     expect(
       mergeDaemonConfig({ ...DEFAULT_CONFIG, allowSilentUpdates: true }, {}).allowSilentUpdates,
     ).toBeUndefined();
+  });
+
+  it('adopts a CLI-written Agnes provider as the active UI provider without importing an API key', () => {
+    const merged = mergeDaemonConfig(
+      {
+        ...DEFAULT_CONFIG,
+        mode: 'daemon',
+        apiKey: 'browser-only-key',
+        baseUrl: 'https://stale.example/v1',
+        model: 'stale-model',
+      },
+      {
+        byokProvider: {
+          protocol: 'openai',
+          baseUrl: 'https://apihub.agnes-ai.com/v1',
+          model: 'agnes-2.0-flash',
+        },
+      },
+    );
+
+    expect(merged.mode).toBe('api');
+    expect(merged.apiProtocol).toBe('openai');
+    expect(merged.baseUrl).toBe('https://apihub.agnes-ai.com/v1');
+    expect(merged.model).toBe('agnes-2.0-flash');
+    // Endpoint-scoped browser credentials stay local; daemon metadata never
+    // carries or overwrites an API key.
+    expect(merged.apiKey).toBe('browser-only-key');
+  });
+
+  it('treats an explicit daemon clear as authoritative and falls back to daemon mode', () => {
+    const merged = mergeDaemonConfig(
+      {
+        ...DEFAULT_CONFIG,
+        mode: 'api',
+        apiProtocol: 'openai',
+        baseUrl: 'https://apihub.agnes-ai.com/v1',
+        model: 'agnes-2.0-flash',
+      },
+      { byokProvider: null },
+    );
+
+    expect(merged.mode).toBe('daemon');
+  });
+
+  it('ignores daemon BYOK metadata with an unknown protocol instead of corrupting state', () => {
+    const local: AppConfig = {
+      ...DEFAULT_CONFIG,
+      mode: 'daemon',
+      apiProtocol: 'openai',
+      baseUrl: 'https://local.example/v1',
+      model: 'local-model',
+    };
+    const merged = mergeDaemonConfig(local, {
+      byokProvider: {
+        protocol: 'not-a-protocol',
+        baseUrl: 'https://apihub.agnes-ai.com/v1',
+        model: 'agnes-2.0-flash',
+      },
+    });
+
+    expect(merged.mode).toBe('daemon');
+    expect(merged.baseUrl).toBe('https://local.example/v1');
   });
 });
 
