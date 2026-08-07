@@ -18,6 +18,9 @@ import type {
   DesignSystemsTemplatesModalSurfaceViewProps,
   AssistantFeedbackReasonPanelSurfaceViewProps,
   QuestionsFormSurfaceViewProps,
+  DeepSeekCampaignModalSurfaceViewProps,
+  DeepSeekCampaignBadgeSurfaceViewProps,
+  DeepSeekCampaignModelBenefitSurfaceViewProps,
   // ui_click
   HomeNavClickProps,
   HelpPopoverClickProps,
@@ -70,10 +73,16 @@ import type {
   NextStepActionClickProps,
   QuestionsFormClickProps,
   RunFailedToastClickProps,
+  RunRecoveryActionClickProps,
   AmrAuthResultProps,
   AmrAuthStageProps,
   AmrEntryClickProps,
+  PreviewRunStatusSurfaceViewProps,
+  DeepSeekCampaignModalClickProps,
+  DeepSeekCampaignBadgeClickProps,
   RunFailedToastSurfaceViewProps,
+  RunRecoveryActionSurfaceViewProps,
+  RunStartBlockedSurfaceViewProps,
   HomeRecommendationClickProps,
   HomeRecommendationSurfaceViewProps,
   StudioOnboardingHintClickProps,
@@ -330,6 +339,27 @@ export function trackRunFailedToastSurfaceView(
   send(track, 'surface_view', props);
 }
 
+export function trackRunRecoveryActionSurfaceView(
+  track: Track,
+  props: RunRecoveryActionSurfaceViewProps,
+): void {
+  send(track, 'surface_view', props);
+}
+
+export function trackRunStartBlockedSurfaceView(
+  track: Track,
+  props: RunStartBlockedSurfaceViewProps,
+): void {
+  send(track, 'surface_view', props);
+}
+
+export function trackPreviewRunStatusSurfaceView(
+  track: Track,
+  props: PreviewRunStatusSurfaceViewProps,
+): void {
+  send(track, 'surface_view', props);
+}
+
 export function trackQuestionsFormSurfaceView(
   track: Track,
   props: QuestionsFormSurfaceViewProps,
@@ -340,6 +370,13 @@ export function trackQuestionsFormSurfaceView(
 export function trackRunFailedToastGoAmrClick(
   track: Track,
   props: RunFailedToastClickProps,
+): void {
+  send(track, 'ui_click', props);
+}
+
+export function trackRunRecoveryActionClick(
+  track: Track,
+  props: RunRecoveryActionClickProps,
 ): void {
   send(track, 'ui_click', props);
 }
@@ -377,6 +414,41 @@ export function trackStudioOnboardingHintClick(
 export function trackAmrEntryClick(
   track: Track,
   props: AmrEntryClickProps,
+): void {
+  send(track, 'ui_click', props);
+}
+
+export function trackDeepSeekCampaignModalSurfaceView(
+  track: Track,
+  props: DeepSeekCampaignModalSurfaceViewProps,
+): void {
+  send(track, 'surface_view', props);
+}
+
+export function trackDeepSeekCampaignBadgeSurfaceView(
+  track: Track,
+  props: DeepSeekCampaignBadgeSurfaceViewProps,
+): void {
+  send(track, 'surface_view', props);
+}
+
+export function trackDeepSeekCampaignModelBenefitSurfaceView(
+  track: Track,
+  props: DeepSeekCampaignModelBenefitSurfaceViewProps,
+): void {
+  send(track, 'surface_view', props);
+}
+
+export function trackDeepSeekCampaignModalClick(
+  track: Track,
+  props: DeepSeekCampaignModalClickProps,
+): void {
+  send(track, 'ui_click', props);
+}
+
+export function trackDeepSeekCampaignBadgeClick(
+  track: Track,
+  props: DeepSeekCampaignBadgeClickProps,
 ): void {
   send(track, 'ui_click', props);
 }
