@@ -46,6 +46,7 @@ export const AGENT_SLUGS = [
   'kiro',
   'trae',
   'opencode',
+  'kimchi',
 ] as const;
 
 export type AgentSlug = (typeof AGENT_SLUGS)[number];
@@ -294,6 +295,15 @@ export function planAgentInstall(
         kind: 'json',
         slug,
         configPath: traeConfigPath(home, platform),
+        keyPath: ['mcpServers'],
+        serverKey: serverName,
+        entry: jsonEntry(spec),
+      };
+    case 'kimchi':
+      return {
+        kind: 'json',
+        slug,
+        configPath: path.join(home, '.config', 'kimchi', 'harness', 'mcp.json'),
         keyPath: ['mcpServers'],
         serverKey: serverName,
         entry: jsonEntry(spec),
