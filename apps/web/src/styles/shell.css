@@ -1813,6 +1813,16 @@ body:has(.artifact-version-panel) .ws-tabs-file-actions-before {
    `background` to transparent — a bare `.avatar-item--pinned` loses that
    property on source order alone, which let the model row underneath the
    sticky footer show/bleed through instead of being covered by it. */
+.avatar-amr-signin-wrap {
+  display: flex;
+  flex-direction: column;
+}
+.avatar-amr-signin-error {
+  padding: 0 12px 4px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--danger, #c33);
+}
 .avatar-item.avatar-item--pinned {
   position: sticky;
   bottom: -6px;
@@ -1822,6 +1832,19 @@ body:has(.artifact-version-panel) .ws-tabs-file-actions-before {
      read as a heavy near-black rule over this popover's glass. */
   border-top: 1px solid var(--border-soft);
   background: var(--bg-elevated);
+}
+/* Shared sticky footer for the signed-out Sign in row + the pinned Settings
+   row. One sticky container prevents the two rows from clamping to the same
+   bottom edge and overlapping in long model lists (looper review on #6438). */
+.avatar-pinned-footer {
+  position: sticky;
+  bottom: -6px;
+  z-index: 1;
+  margin-top: 2px;
+  border-top: 1px solid var(--border-soft);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
 }
 
 .avatar-popover {

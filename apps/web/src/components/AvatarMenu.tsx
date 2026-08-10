@@ -5,6 +5,7 @@ import { amrHandoffDeviceId, attributedAmrUrl, recordAmrEntry } from '../analyti
 import { useAnalytics } from '../analytics/provider';
 import { useT } from '../i18n';
 import { AgentIcon } from './AgentIcon';
+import { useAmrSignIn } from './useAmrSignIn';
 import { modelProviderIconSrc } from './modelProviderIcon';
 import { RemixIcon } from './RemixIcon';
 import {
@@ -229,6 +230,24 @@ export function AvatarMenu({
   // rows route to the signed-in profile's workspace-scoped plans page (see
   // openAmrUpgrade).
   const [amrAccount, setAmrAccount] = useState<VelaLoginStatus | null>(null);
+  // #5244: signed-out login entry — reuse the shared Vela login flow so the
+  // popover exposes the same affordance as the Home nav-rail account menu.
+  const { amrLoginPending, amrLoginError, handleAmrSignIn } = useAmrSignIn({
+    metricsConsent: config.telemetry?.metrics === true,
+    installationId: config.installationId,
+    // Opted-in AMR handoff join: lazily record the same source attribution the
+    // Open Design agent row uses, so the od_device_id reaches the login — and
+    // the analytics record is only created on the actual sign-in click, never
+    // on mount or poll renders (looper review on #6438).
+    attribution: () =>
+      recordAmrEntry(
+        analytics.track,
+        'avatar_amr_agent_card',
+        new Date(),
+        { metricsConsent: config.telemetry?.metrics === true },
+      ),
+    onStatus: (status) => setAmrAccount(status),
+  });
   useEffect(() => {
     if (!open || !amrAvailable) {
       setAmrAccount(null);
@@ -737,20 +756,55 @@ export function AvatarMenu({
               is unreachable from here. Pinned to the bottom of the scroll port
               like the home switcher's, so a long model list cannot scroll it
               away. */}
-          <button
-            type="button"
-            className="avatar-item avatar-item--pinned"
-            data-testid="avatar-open-execution-settings"
-            onClick={() => {
-              setOpen(false);
-              onOpenSettings('execution');
-            }}
-          >
-            <span className="avatar-item-icon" aria-hidden>
-              <RemixIcon name="settings-3-line" size={15} />
-            </span>
-            <span>{t('inlineSwitcher.openFullSettings')}</span>
-          </button>
+          <div className="avatar-pinned-footer">
+            {amrAccount && !amrAccount.loggedIn ? (
+              <div className="avatar-amr-signin-wrap">
+                <button
+                  type="button"
+                  className="avatar-item avatar-amr-signin"
+                  data-testid="avatar-amr-row-signin"
+                  disabled={amrLoginPending}
+                  onClick={() => {
+                    void handleAmrSignIn();
+                  }}
+                >
+                  <span className="avatar-item-icon" aria-hidden>
+                    <RemixIcon name="login-circle-line" size={15} />
+                  </span>
+                  <span>
+                    {amrLoginPending
+                      ? t('settings.amrSigningIn')
+                      : t('settings.amrSignIn')}
+                  </span>
+                </button>
+                {amrLoginError ? (
+                  <span
+                    className="avatar-amr-signin-error"
+                    role="alert"
+                    data-testid="avatar-amr-row-signin-error"
+                  >
+                    {amrLoginError === 'settings.amrLoginErrorCompact'
+                      ? t('settings.amrLoginErrorCompact')
+                      : amrLoginError}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+            <button
+              type="button"
+              className="avatar-item"
+              data-testid="avatar-open-execution-settings"
+              onClick={() => {
+                setOpen(false);
+                onOpenSettings('execution');
+              }}
+            >
+              <span className="avatar-item-icon" aria-hidden>
+                <RemixIcon name="settings-3-line" size={15} />
+              </span>
+              <span>{t('inlineSwitcher.openFullSettings')}</span>
+            </button>
+          </div>
 
           {onBack ? (
             <>
