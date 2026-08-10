@@ -53,6 +53,10 @@ export type UpdaterModel = {
   hasDownloadedInstaller: boolean;
   installerOpened: boolean;
   updateKind: 'installer' | 'payload' | 'unknown';
+  /** True when the host runtime supports in-place payload updates regardless of
+   * whether a payload artifact is currently selected or downloaded. Gate the
+   * updateInstallMode preference toggle on this, not on canApplyInPlace. */
+  payloadCapable: boolean;
   promptKey: string | null;
   /**
    * Present when the feed requires a full installer reinstall (broken or
@@ -147,6 +151,11 @@ export function deriveUpdaterModel(
           status.downloadPath ?? status.artifactUrl ?? status.artifact?.url ?? 'unknown-artifact',
         ].join(':');
   const canQuitAfterInstallerOpen = hostAvailable && installerOpened;
+  // Stable payload-capable signal: true when the runtime itself supports
+  // in-place payload updates, independent of the currently selected artifact.
+  const payloadCapable = Boolean(
+    hostAvailable && status?.supported === true && status?.mode === 'package-launcher',
+  );
 
   return {
     availableVersion,
@@ -164,11 +173,12 @@ export function deriveUpdaterModel(
     hasDownloadedInstaller,
     installerOpened,
     updateKind,
+    payloadCapable,
     promptKey,
     reinstall: status?.reinstall ?? null,
     requiresManualInstall: Boolean(status?.capabilities.requiresManualInstall),
     upToDate,
-    shouldShowControl: canInstallUpdate && hasDownloadedInstaller && !installerOpened,
+    shouldShowControl: (canInstallUpdate || Boolean(status?.capabilities.requiresManualInstall)) && hasDownloadedInstaller && !installerOpened,
     shouldPrompt: canInstallUpdate && hasDownloadedInstaller && !installerOpened,
     status,
     supported: Boolean(status?.supported),

@@ -1093,6 +1093,12 @@ export interface Dict {
   'updater.reinstallReadyVersion': string;
   'updater.restartAnyway': string;
   'updater.upToDate': string;
+  'updater.manualInstallReadyGeneric': string;
+  'updater.manualInstallReadyVersion': string;
+  'updater.manualInstallAction': string;
+  'settings.updateInstallMode': string;
+  'settings.updateInstallModeAutomatic': string;
+  'settings.updateInstallModeManual': string;
   'updater.viewVersionFeatures': string;
 
   // Post-update "what's new" dialog on the home surface. Cover art, release

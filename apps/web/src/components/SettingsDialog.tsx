@@ -211,7 +211,6 @@ import {
   requestNotificationPermission,
   showCompletionNotification,
 } from '../utils/notifications';
-
 export type SettingsSection =
   | 'general'
   | 'execution'
@@ -6019,6 +6018,28 @@ export function SettingsDialog({
               ) : (
                 <div className="empty-card">{t('settings.versionUnavailable')}</div>
               )}
+              {aboutUpdaterModel.payloadCapable ? (
+                <div className="settings-about-update-install-mode">
+                  <label htmlFor="update-install-mode-toggle">{t('settings.updateInstallMode')}</label>
+                  <select
+                    id="update-install-mode-toggle"
+                    data-testid="update-install-mode-toggle"
+                    value={cfg.updateInstallMode ?? 'automatic'}
+                    onChange={async (e) => {
+                      const mode = e.currentTarget.value as 'automatic' | 'manual';
+                      setCfg((prev) => ({ ...prev, updateInstallMode: mode }));
+                      await fetch('/api/app-config', {
+                        method: 'PUT',
+                        headers: { 'content-type': 'application/json' },
+                        body: JSON.stringify({ updateInstallMode: mode }),
+                      }).catch(() => {/* best-effort */});
+                    }}
+                  >
+                    <option value="automatic">{t('settings.updateInstallModeAutomatic')}</option>
+                    <option value="manual">{t('settings.updateInstallModeManual')}</option>
+                  </select>
+                </div>
+              ) : null}
               <div className="settings-about-diagnostics settings-about-silent-updates">
                 <label className="settings-about-toggle">
                   <input

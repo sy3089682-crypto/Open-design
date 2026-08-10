@@ -145,6 +145,8 @@ export type DesktopUpdaterDeps = {
   openPath?: (path: string) => Promise<string>;
   processExecPath?: string;
   processPid?: number;
+  /** Lazy-read the user's install-mode preference at check time. Absent → treated as 'automatic'. */
+  readUpdateInstallMode?: () => Promise<'automatic' | 'manual' | undefined>;
   removeLauncherPayloadRoot?: (path: string) => Promise<void>;
   spawnDetached?: SpawnInstallerHelper;
 };
@@ -412,6 +414,7 @@ export function createDesktopUpdater(
   const openPath = deps.openPath ?? (async () => "openPath is not available");
   const processPid = deps.processPid ?? process.pid;
   const extractLauncherPayloadArchive = deps.extractLauncherPayloadArchive ?? defaultExtractLauncherPayloadArchive;
+  const readUpdateInstallMode = deps.readUpdateInstallMode;
   const removeLauncherPayloadRoot = deps.removeLauncherPayloadRoot ?? (async (path) => {
     await rm(path, { force: true, recursive: true });
   });
@@ -576,6 +579,10 @@ export function createDesktopUpdater(
         createError("launcher-payload-prepare-failed", prepareError instanceof Error ? prepareError.message : String(prepareError)),
       );
     }
+  }
+
+  async function currentUpdateInstallMode(): Promise<'automatic' | 'manual' | undefined> {
+    return readUpdateInstallMode ? await readUpdateInstallMode() : undefined;
   }
 
   async function restoreStoreState(): Promise<DesktopUpdateStatusSnapshot | null> {
@@ -751,6 +758,7 @@ export function createDesktopUpdater(
         lastCheckedAt,
       }));
       if (root != null) scheduleBackCleanup(root.realRoot, logger);
+      const pref = await currentUpdateInstallMode();
       const launcherPayloadContextValid = await hasValidLauncherPayloadContext(config);
       const installedOuterVersion = launcherPayloadContextValid ? await resolveInstalledOuterVersion(config) : null;
       reinstallRequirement = launcherPayloadContextValid
@@ -765,7 +773,11 @@ export function createDesktopUpdater(
           supportedLauncherSchema: LAUNCHER_SCHEMA_VERSION,
         });
       }
-      const selected = selectUpdateCandidateWithFallback(body, config, launcherPayloadContextValid && reinstallRequirement == null);
+      const preferPayload =
+        pref === 'manual'
+          ? false
+          : launcherPayloadContextValid && reinstallRequirement == null;
+      const selected = selectUpdateCandidateWithFallback(body, config, preferPayload);
       if (!selected.ok) {
         return selected.state === DESKTOP_UPDATE_STATES.ERROR
           ? setFailurePreservingActive(selected.error)
@@ -1115,6 +1127,47 @@ export function createDesktopUpdater(
     return { ...result, launchPath };
   }
 
+  async function reconcileInstallModeBeforeInstall(): Promise<DesktopUpdateStatusSnapshot | null> {
+    if (activeRelease == null) return null;
+    const activeIsPayload = activeRelease.ref.artifact.type === "payload";
+    const pref = await currentUpdateInstallMode();
+    const wantsManual = pref === "manual";
+    // Proceed only when the current preference disagrees with the artifact
+    // type of the already-downloaded activeRelease. wantsManual === activeIsPayload
+    // marks exactly the two mismatch cases:
+    //   wantsManual=true,  activeIsPayload=true  -> Automatic->Manual (existing case)
+    //   wantsManual=false, activeIsPayload=false -> Manual->Automatic (new case)
+    if (wantsManual !== activeIsPayload) return null;
+
+    if (!wantsManual) {
+      // Automatic direction: only worth reconciling if a payload candidate is
+      // actually reachable (hasValidLauncherPayloadContext is a filesystem-only
+      // check, no network — cheap even when it's a no-op). Without a valid
+      // launcher context, automatic mode legitimately falls back to the
+      // installer/DMG that's already active; there's nothing to reconcile, and
+      // forcing a network reselect here would turn an offline automatic-mode
+      // install into a hard "metadata-unreachable" error, which is a regression.
+      const canUsePayload = await hasValidLauncherPayloadContext(config);
+      if (!canUsePayload) return null;
+    }
+
+    logUpdateEvent("install-reselect-manual-artifact", {
+      key: activeRelease.ref.key,
+      version: activeRelease.ref.version,
+      wantsManual,
+    });
+    const reselected = await checkForCandidate({ autoDownload: true });
+    if (reselected.installResult != null) return reselected;
+    if (reselected.error != null) {
+      return setState(DESKTOP_UPDATE_STATES.ERROR, reselected.error);
+    }
+    const reselectedIsPayload = reselected.artifact?.type === "payload";
+    if (reselected.state === DESKTOP_UPDATE_STATES.DOWNLOADED && reselectedIsPayload !== wantsManual) {
+      return null;
+    }
+    return reselected;
+  }
+
   async function installUpdate(): Promise<DesktopUpdateStatusSnapshot> {
     const unsupported = unsupportedStatus();
     if (unsupported != null) return unsupported;
@@ -1128,6 +1181,8 @@ export function createDesktopUpdater(
         return setState(DESKTOP_UPDATE_STATES.ERROR, createError("update-not-downloaded", "no downloaded update package is available"));
       }
     }
+    const reconciledManualMode = await reconcileInstallModeBeforeInstall();
+    if (reconciledManualMode != null) return reconciledManualMode;
     const opened = await openStore();
     if (!opened.ok) return opened.status;
     const resolvedDownload = activeRelease.path;

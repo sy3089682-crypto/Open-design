@@ -4332,6 +4332,12 @@ export const zhCN: Dict = {
   "updater.readyVersion":
     "Open Design {version} 已就绪。Open Design 会关闭并打开安装器。",
   "updater.upToDate": "您已经是最新版本啦",
+  "updater.manualInstallReadyGeneric": "Open Design 更新已就绪。请打开下载的安装程序以完成安装。",
+  "updater.manualInstallReadyVersion": "Open Design {version} 已就绪。请打开下载的安装程序以完成安装。",
+  "updater.manualInstallAction": "打开安装程序",
+  "settings.updateInstallMode": "更新安装模式",
+  "settings.updateInstallModeAutomatic": "自动（应用内）",
+  "settings.updateInstallModeManual": "手动（安装程序）",
   "updater.viewVersionFeatures": "查看新版本特性",
   "updater.manualDownload": "手动下载",
   "updater.reinstallLearnMore": "了解详情",
