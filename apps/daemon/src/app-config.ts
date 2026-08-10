@@ -123,6 +123,7 @@ export interface AppConfigPrefs {
   customInstructions?: string | null;
   projectLocations?: ProjectLocationPrefs[];
   defaultProjectLocationId?: string | null;
+  zcodeAppPath?: string | null;
   // Most-recently-used local working directories the user granted the agent
   // read access to from the Home composer. Become a project's
   // `metadata.linkedDirs` (read-only `--add-dir` awareness, no Design Files
@@ -152,6 +153,7 @@ const ALLOWED_KEYS: ReadonlySet<keyof AppConfigPrefs> = new Set([
   'customInstructions',
   'projectLocations',
   'defaultProjectLocationId',
+  'zcodeAppPath',
   'recentLinkedDirs',
 ] as const);
 
@@ -639,6 +641,22 @@ function applyConfigValue(
   if (key === 'defaultProjectLocationId') {
     if (typeof value === 'string') {
       target[key] = normalizeLocationId(value, 'default');
+    } else if (value === null) {
+      target[key] = null;
+    } else {
+      delete target[key];
+    }
+    return;
+  }
+  if (key === 'zcodeAppPath') {
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        target[key] = null;
+      } else {
+        const expanded = expandHomePrefix(trimmed);
+        target[key] = path.isAbsolute(expanded) ? path.normalize(expanded) : null;
+      }
     } else if (value === null) {
       target[key] = null;
     } else {
