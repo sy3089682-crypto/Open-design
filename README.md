@@ -770,3 +770,7 @@ Detailed provenance → [`docs/references.md`](docs/references.md).
 ## License
 
 Apache-2.0. Bundled skills and templates with their own `LICENSE` files retain those licenses, including `design-templates/guizang-ppt/` (MIT, [@op7418](https://github.com/op7418)), `design-templates/html-ppt/` (MIT, [@lewislulu](https://github.com/lewislulu)), and `skills/web-clone/` (MIT, [@Jane-xiaoer](https://github.com/Jane-xiaoer)).
+
+## Hosted demo
+
+Try [Open Design in 即时演示](https://demo.autoclaude.cn) for a one-hour, no-setup evaluation of the project in a hosted environment. This is an independent community demo and is not an official Open Design service.
