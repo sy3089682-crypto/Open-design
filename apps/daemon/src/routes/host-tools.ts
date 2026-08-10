@@ -61,6 +61,17 @@ export const CATALOGUE: ReadonlyArray<CatalogueEntry> = [
   { id: 'cursor', label: 'Cursor', icon: 'sparkles', command: 'cursor', macOpenBundle: 'Cursor' },
   { id: 'vscode', label: 'VS Code', icon: 'file-code', command: 'code', macOpenBundle: 'Visual Studio Code' },
   { id: 'windsurf', label: 'Windsurf', icon: 'sparkles', command: 'windsurf', macOpenBundle: 'Windsurf' },
+  // darwin-only: bare `kiro` is not a deterministic IDE entry point. The
+  // opt-in command router (v1.26.0+) makes `kiro` follow whatever the user set
+  // as their default, so `kiro set-default cli` would point this editor tile at
+  // the terminal agent — see "Kiro Command Router" in
+  // https://kiro.dev/docs/cli/reference/cli-commands/. `kiro ide <dir>` is not
+  // an alternative: with the router absent, `kiro` treats `ide` as a path and
+  // opens a spurious `ide` entry. So this entry deliberately carries no
+  // `command` shim — availability requires Kiro.app, which reaches the IDE
+  // through LaunchServices in every router state. win32/linux stay
+  // unadvertised until they have a verified deterministic launch path. (#6313)
+  { id: 'kiro', label: 'Kiro', icon: 'sparkles', macOpenBundle: 'Kiro', platforms: ['darwin'] },
   { id: 'zed', label: 'Zed', icon: 'edit', command: 'zed', macOpenBundle: 'Zed' },
   { id: 'qoder', label: 'Qoder', icon: 'sparkles', command: 'qoder', macOpenBundle: ['Qoder', 'QoderWork'] },
   { id: 'antigravity', label: 'Antigravity', icon: 'orbit', command: 'antigravity', macOpenBundle: ['Antigravity', 'Google Antigravity'] },

@@ -27,6 +27,7 @@ const IMAGE_ICONS: Record<string, { mono?: boolean }> = {
   webstorm: {},
   idea: {},
   warp: {},
+  kiro: {},
   windsurf: { mono: true },
 };
 
