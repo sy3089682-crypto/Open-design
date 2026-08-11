@@ -99,6 +99,13 @@ export function CloudSignInTip() {
   const [status, setStatus] = useState<VelaLoginStatus | null>(null);
   const cancelledRef = useRef(false);
   const mountedRef = useRef(true);
+  // The attempt id this tip has observed from status reads. Kept in a ref
+  // (not `status` state) because `finishSignedIn()`/`cancel()` run in the
+  // same synchronous tick as `setStatus(next)` — the state still holds the
+  // previous frame, which is null on a first success or an older attempt.
+  // Every cancel/timeout path targets this id and every broadcast carries
+  // it, so a superseded card can never cancel or reset a newer login.
+  const authAttemptIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -114,6 +121,7 @@ export function CloudSignInTip() {
     setState('signing');
     setStatus(null);
     const current = await fetchVelaLoginStatus();
+    if (current?.authAttemptId) authAttemptIdRef.current = current.authAttemptId;
     if (cancelledRef.current || !mountedRef.current) return;
     if (current?.loggedIn) {
       finishSignedIn();
@@ -121,6 +129,13 @@ export function CloudSignInTip() {
     }
     const result = await startVelaLogin();
     if (cancelledRef.current || !mountedRef.current) return;
+    // The daemon's canonical attempt id may not be observable from a status
+    // read until the first poll tick (2s later). Copy it into the ref as soon
+    // as the spawn resolves — including the alreadyRunning/409 response — so a
+    // Cancel pressed before the first poll (or the timeout path) targets the
+    // real attempt instead of falling back to the legacy no-body cancellation
+    // that could terminate a newer login.
+    if (result.authAttemptId) authAttemptIdRef.current = result.authAttemptId;
     if (!result.ok && !result.alreadyRunning) {
       console.error('[amr-login] startVelaLogin failed', result);
       setState('error');
@@ -131,6 +146,7 @@ export function CloudSignInTip() {
       await new Promise((resolve) => window.setTimeout(resolve, AMR_LOGIN_POLL_INTERVAL_MS));
       if (cancelledRef.current || !mountedRef.current) return;
       const next = await fetchVelaLoginStatus();
+      if (next?.authAttemptId) authAttemptIdRef.current = next.authAttemptId;
       if (cancelledRef.current || !mountedRef.current) return;
       if (next) setStatus(next);
       const outcome = amrLoginPollOutcome(next, startedAt);
@@ -144,7 +160,9 @@ export function CloudSignInTip() {
         // the daemon still sees a login in flight and a retry click 409s as
         // alreadyRunning instead of spawning a fresh one, so no new browser
         // tab ever opens. Mirrors AmrLoginPill / InlineModelSwitcher / EntryShell.
-        if (outcome === 'timed-out') void cancelVelaLogin();
+        if (outcome === 'timed-out') {
+          void cancelVelaLogin(authAttemptIdRef.current ?? undefined);
+        }
         console.error('[amr-login] poll did not reach a signed-in status', { outcome, next });
         setState('error');
         return;
@@ -153,7 +171,7 @@ export function CloudSignInTip() {
   }
 
   function finishSignedIn() {
-    notifyAmrLoginStatusChanged();
+    notifyAmrLoginStatusChanged('status-changed', authAttemptIdRef.current);
     notifyWorkspaceContextRefresh();
     notifyWorkspaceBillingRefresh();
     notifyTeamProjectsChanged();
@@ -162,10 +180,15 @@ export function CloudSignInTip() {
 
   async function cancel() {
     cancelledRef.current = true;
+    // Target the attempt this tip observed (ref, never `status` state — the
+    // state may still hold the previous frame). Null falls back to the
+    // legacy no-body form; a captured id prevents a superseded card from
+    // cancelling a newer login.
+    const authAttemptId = authAttemptIdRef.current;
     setState('idle');
     setStatus(null);
-    await cancelVelaLogin();
-    notifyAmrLoginStatusChanged('login-canceled');
+    await cancelVelaLogin(authAttemptId ?? undefined);
+    notifyAmrLoginStatusChanged('login-canceled', authAttemptId);
   }
 
   const signing = state === 'signing';

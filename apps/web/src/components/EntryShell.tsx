@@ -2666,6 +2666,18 @@ function OnboardingView({
         loginResult.authAttemptId,
         { joinedExisting: loginResult.alreadyRunning === true },
       );
+      // Spawn-continuation ownership (same rule as InlineModelSwitcher /
+      // AmrLoginPill): if the login-started event path adopted a different
+      // attempt while this spawn was in flight, only take over when the
+      // daemon confirms we joined that same attempt; otherwise this
+      // continuation is stale and must not overwrite the ref, broadcast
+      // login-started, or steal the poll from the current owner.
+      if (
+        amrAuthAttemptIdRef.current !== provisionalAuthAttemptId &&
+        authAttemptId !== amrAuthAttemptIdRef.current
+      ) {
+        return;
+      }
       amrAuthAttemptIdRef.current = authAttemptId;
       if (loginResult.ok || loginResult.alreadyRunning) {
         confirmAmrAuthTracking(analytics.track, authAttemptId, {
@@ -2679,6 +2691,9 @@ function OnboardingView({
       ) {
         if (loginResult.ok || loginResult.alreadyRunning) {
           const cancelResult = await cancelVelaLogin(authAttemptId);
+          // Stale continuation: a newer attempt took over while the cancel
+          // was in flight — it owns polling/pending/error now.
+          if (authAttemptId !== amrAuthAttemptIdRef.current) return;
           if (!cancelResult.ok) {
             console.error('[amr-login] cancelVelaLogin failed', cancelResult);
             amrLoginCancelRequestedRef.current = false;
@@ -2688,6 +2703,11 @@ function OnboardingView({
           }
           if (cancelResult.canceled !== true) {
             const nextStatus = await fetchVelaLoginStatus();
+            // Post-refresh ownership: a newer attempt took over while the
+            // status read was in flight — it owns the ref/pending/error now.
+            // Do not repoint `amrAuthAttemptIdRef` or commit status onto it
+            // from this superseded continuation.
+            if (authAttemptId !== amrAuthAttemptIdRef.current) return;
             if (nextStatus) {
               setAmrStatus(nextStatus);
               if (nextStatus.authAttemptId) {
@@ -2703,7 +2723,7 @@ function OnboardingView({
               authAttemptId,
             });
             closeAmrActivationWindowBestEffort();
-            notifyAmrLoginStatusChanged('login-canceled');
+            notifyAmrLoginStatusChanged('login-canceled', authAttemptId);
             amrLoginCancelRequestedRef.current = false;
             amrLoginPollCancelledRef.current = true;
             setAmrLoginCancelPending(false);
@@ -2761,6 +2781,9 @@ function OnboardingView({
       return;
     }
     const result = await cancelVelaLogin(authAttemptId);
+    // Stale continuation: a newer attempt took over while the cancel was in
+    // flight — it owns polling/pending/error now.
+    if (authAttemptId !== amrAuthAttemptIdRef.current) return;
     if (!result.ok) {
       setAmrLoginCancelPending(false);
       setAmrLoginPending(false);
@@ -2769,6 +2792,11 @@ function OnboardingView({
     }
     if (result.canceled !== true) {
       const nextStatus = await fetchVelaLoginStatus();
+      // Post-refresh ownership: a newer attempt took over while the status
+      // read was in flight — it owns the ref/pending/error now. Do not
+      // repoint `amrAuthAttemptIdRef` or commit status onto it from this
+      // superseded continuation.
+      if (authAttemptId !== amrAuthAttemptIdRef.current) return;
       if (nextStatus) {
         setAmrStatus(nextStatus);
         if (nextStatus.authAttemptId) {
@@ -2799,7 +2827,7 @@ function OnboardingView({
         : current
     ));
     setAmrLoginPending(false);
-    notifyAmrLoginStatusChanged('login-canceled');
+    notifyAmrLoginStatusChanged('login-canceled', authAttemptId);
   }
 
   async function pollAmrLoginCompletion(): Promise<boolean> {
@@ -2809,12 +2837,20 @@ function OnboardingView({
         window.setTimeout(resolve, AMR_LOGIN_POLL_INTERVAL_MS),
       );
       if (amrLoginPollCancelledRef.current) return false;
+      // Capture the attempt id BEFORE the await: a cancel landing while this
+      // read is in flight must not have its terminal broadcasts attributed to
+      // whatever attempt the mutable ref points at after the fetch.
+      const authAttemptId = amrAuthAttemptIdRef.current;
       const nextStatus = await fetchVelaLoginStatus();
+      // Post-fetch cancel guard: a user cancel issued while the status read
+      // was in flight already flipped `amrLoginPollCancelledRef`. Bail before
+      // committing status/analytics or broadcasting a terminal outcome that
+      // would fight the cancel's own cleanup.
+      if (amrLoginPollCancelledRef.current) return false;
       if (nextStatus) {
         setAmrStatus(nextStatus);
         onAmrLoginStatusChange?.(nextStatus);
       }
-      const authAttemptId = amrAuthAttemptIdRef.current;
       if (nextStatus && authAttemptId) {
         observeAmrAuthTracking(analytics.track, nextStatus, authAttemptId);
       }
@@ -2826,7 +2862,7 @@ function OnboardingView({
             signedInUserId: nextStatus?.user?.id ?? null,
           });
         }
-        notifyAmrLoginStatusChanged();
+        notifyAmrLoginStatusChanged('status-changed', authAttemptId);
         // Onboarding may sit on this step for a while before finishOnboarding
         // fires refreshWorkspaceSurfacesAfterOnboarding() — without firing
         // these here too, Home's rail can render in its stale signed-out

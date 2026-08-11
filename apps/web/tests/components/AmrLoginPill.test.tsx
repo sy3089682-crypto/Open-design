@@ -858,6 +858,287 @@ describe('AmrLoginPill', () => {
     }
   });
 
+  it('keeps the local signing-in state when a login-canceled broadcast is for a different attempt', async () => {
+    // Regression (audit #7): AMR_LOGIN_STATUS_EVENT now carries the
+    // broadcaster's attempt id; the pill ignores a `login-canceled` whose id
+    // does not match the attempt it is polling. Without the gate, a stale
+    // cancel from a superseded attempt (e.g. a delayed timeout cancel on
+    // another surface) would synchronously stop this pill's poll and drop it
+    // back to Sign-in before any guarded status read could reject it.
+    const attemptA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const attemptB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({
+        body: {
+          loggedIn: false,
+          loginInFlight: true,
+          authAttemptId: attemptB,
+          profile: 'prod',
+          user: null,
+          configPath: '/x',
+        },
+      }),
+    ) as typeof fetch;
+
+    renderPill({
+      skipInitialRefresh: true,
+      initialStatus: {
+        loggedIn: false,
+        loginInFlight: false,
+        profile: 'prod',
+        user: null,
+        configPath: '/x',
+      },
+    });
+
+    // A login starts on another surface; the pill adopts attempt B and polls.
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(AMR_LOGIN_STATUS_EVENT, {
+          detail: { reason: 'login-started' },
+        }),
+      );
+    });
+    expect(await screen.findByText('Signing in…')).toBeTruthy();
+
+    // A stale login-canceled for a DIFFERENT attempt must not reset the pill.
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(AMR_LOGIN_STATUS_EVENT, {
+          detail: { reason: 'login-canceled', authAttemptId: attemptA },
+        }),
+      );
+    });
+    expect(screen.getByText('Signing in…')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+
+    // A login-canceled for the pill's own attempt still resets it.
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(AMR_LOGIN_STATUS_EVENT, {
+          detail: { reason: 'login-canceled', authAttemptId: attemptB },
+        }),
+      );
+    });
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeTruthy();
+  });
+
+  it('does not let a timed-out attempt\'s delayed cancel kill a newer login', async () => {
+    // Regression (review thread): the timeout-cancel completion belonged to
+    // the timed-out attempt A, but broadcast with the mutable
+    // `authAttemptIdRef.current`. If A times out and `cancelVelaLogin(A)`
+    // resolves after the user starts attempt B, the ref is B — receivers
+    // treat the matching `login-canceled(B)` as synchronous ownership and
+    // clear B's poll/pending. The completion must be ignored unless A still
+    // owns the current flow, and must broadcast the captured A id.
+    const attemptA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const attemptB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    let currentAttemptId = attemptA;
+    let statusCalls = 0;
+    let releaseCancel!: (response: Response) => void;
+    const cancelResponse = new Promise<Response>((resolve) => {
+      releaseCancel = resolve;
+    });
+    const fetchMock = vi.fn(async (input, init) => {
+      const url = typeof input === 'string' ? input : (input as URL).toString();
+      if (url.endsWith('/api/integrations/vela/status')) {
+        statusCalls += 1;
+        return jsonResponse({
+          body: {
+            loggedIn: false,
+            loginInFlight: true,
+            authAttemptId: currentAttemptId,
+            profile: 'prod',
+            user: null,
+            configPath: '/x',
+          },
+        });
+      }
+      if (
+        url.endsWith('/api/integrations/vela/login/cancel') &&
+        init?.method === 'POST'
+      ) {
+        return cancelResponse;
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    renderPill({
+      skipInitialRefresh: true,
+      initialStatus: {
+        loggedIn: false,
+        loginInFlight: false,
+        profile: 'prod',
+        user: null,
+        configPath: '/x',
+      },
+    });
+
+    vi.useFakeTimers();
+    // Attempt A starts on another surface; the pill adopts it and polls.
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(AMR_LOGIN_STATUS_EVENT, { detail: { reason: 'login-started' } }),
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText('Signing in…')).toBeTruthy();
+
+    // A times out; the pill issues the timeout cancel (held) and shows the
+    // terminal error.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(
+        AMR_LOGIN_TIMEOUT_MS + AMR_LOGIN_POLL_INTERVAL_MS,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Attempt B starts while A's cancel is still in flight; the pill adopts
+    // B and resumes "Signing in…".
+    currentAttemptId = attemptB;
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(AMR_LOGIN_STATUS_EVENT, { detail: { reason: 'login-started' } }),
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText('Signing in…')).toBeTruthy();
+
+    // A's delayed cancel resolves confirmed; B's poll must survive.
+    await act(async () => {
+      releaseCancel(jsonResponse({ body: { canceled: true } }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const callsAfter = statusCalls;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(AMR_LOGIN_POLL_INTERVAL_MS);
+    });
+    expect(statusCalls).toBeGreaterThan(callsAfter);
+    expect(screen.getByText('Signing in…')).toBeTruthy();
+
+    vi.useRealTimers();
+  });
+
+  it('keeps a newer login alive when a user cancel for a superseded attempt resolves', async () => {
+    // Regression (same class as the timeout-cancel bug, user-cancel path):
+    // `handleCancelLogin` captured attempt A, but with no post-await
+    // ownership bail it cleared B's pending state and broadcast
+    // `login-canceled(B)` once B took over while the cancel was in flight.
+    const attemptA = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const attemptB = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    let currentAttemptId = attemptA;
+    let statusCalls = 0;
+    let releaseCancel!: (response: Response) => void;
+    const cancelResponse = new Promise<Response>((resolve) => {
+      releaseCancel = resolve;
+    });
+    const fetchMock = vi.fn(async (input, init) => {
+      const url = typeof input === 'string' ? input : (input as URL).toString();
+      if (url.endsWith('/api/integrations/vela/status')) {
+        statusCalls += 1;
+        return jsonResponse({
+          body: {
+            loggedIn: false,
+            loginInFlight: true,
+            authAttemptId: currentAttemptId,
+            profile: 'prod',
+            user: null,
+            configPath: '/x',
+          },
+        });
+      }
+      if (url.endsWith('/api/integrations/vela/login') && init?.method === 'POST') {
+        return jsonResponse({
+          status: 202,
+          body: { pid: 4242, authAttemptId: attemptA },
+        });
+      }
+      if (
+        url.endsWith('/api/integrations/vela/login/cancel') &&
+        init?.method === 'POST'
+      ) {
+        return cancelResponse;
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    renderPill({
+      skipInitialRefresh: true,
+      revealPendingCancelAction: true,
+      initialStatus: {
+        loggedIn: false,
+        loginInFlight: false,
+        profile: 'prod',
+        user: null,
+        configPath: '/x',
+      },
+    });
+
+    const signIn = await screen.findByRole('button', { name: 'Sign in' });
+    vi.useFakeTimers();
+    fireEvent.click(signIn);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText('Signing in…')).toBeTruthy();
+
+    // User clicks Cancel; the cancel is held in flight.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Attempt B starts while the cancel is in flight; the pill adopts B.
+    currentAttemptId = attemptB;
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(AMR_LOGIN_STATUS_EVENT, { detail: { reason: 'login-started' } }),
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText('Signing in…')).toBeTruthy();
+
+    // The stale cancel resolves confirmed; B's poll must survive.
+    await act(async () => {
+      releaseCancel(jsonResponse({ body: { canceled: true } }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const callsAfter = statusCalls;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(AMR_LOGIN_POLL_INTERVAL_MS);
+    });
+    expect(statusCalls).toBeGreaterThan(callsAfter);
+    expect(screen.getByText('Signing in…')).toBeTruthy();
+
+    vi.useRealTimers();
+  });
+
   it('cancels the canonical attempt when the pre-start status refresh is non-OK', async () => {
     const canonicalAuthAttemptId = '22222222-2222-4222-8222-222222222222';
     let releaseLogin!: (response: Response) => void;
@@ -1244,5 +1525,179 @@ describe('AmrLoginPill', () => {
 
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeTruthy();
     expect(statusCalls).toBe(callsAfterLogout);
+  });
+
+  it('keeps the attempt alive when a cancel is not confirmed and the follow-up status is transient (spawn-cancel path)', async () => {
+    // Regression (same class as InlineModelSwitcher #46): a cancel issued
+    // while the login spawn is in flight that the daemon does not confirm
+    // (`canceled !== true`), followed by a transient status read, must NOT
+    // bail the `handleLogin` continuation into a dead state. Before the
+    // fix the post-refresh bail still included `!next`, so the pill stopped
+    // polling with `loginCancelRequestedRef`/`loginPendingRef` stuck and the
+    // cancel button dead. The attempt must stay alive (poll restarts) until
+    // the daemon confirms it settled.
+    const canonicalAuthAttemptId = '44444444-4444-4444-8444-444444444444';
+    let releaseLogin!: (response: Response) => void;
+    const heldLoginResponse = new Promise<Response>((resolve) => {
+      releaseLogin = resolve;
+    });
+    let statusCalls = 0;
+    const fetchMock = vi.fn(async (input, init) => {
+      const url = typeof input === 'string' ? input : (input as URL).toString();
+      if (url.endsWith('/api/integrations/vela/login') && init?.method === 'POST') {
+        return heldLoginResponse;
+      }
+      if (url.endsWith('/api/integrations/vela/status')) {
+        statusCalls += 1;
+        return jsonResponse({ status: 503, body: { error: 'unavailable' } });
+      }
+      if (
+        url.endsWith('/api/integrations/vela/login/cancel') &&
+        init?.method === 'POST'
+      ) {
+        return jsonResponse({ body: { canceled: false } });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    renderPill({
+      skipInitialRefresh: true,
+      revealPendingCancelAction: true,
+      initialStatus: {
+        loggedIn: false,
+        loginInFlight: false,
+        profile: 'prod',
+        user: null,
+        configPath: '/x',
+      },
+    });
+
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    // Cancel while the spawn is in flight; the daemon does not confirm.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // The spawn resolves; the canonical cancel is also not confirmed, and the
+    // follow-up status read fails transiently. The attempt must stay alive.
+    releaseLogin(jsonResponse({
+      status: 202,
+      body: { pid: 123, authAttemptId: canonicalAuthAttemptId },
+    }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const callsAfter = statusCalls;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(AMR_LOGIN_POLL_INTERVAL_MS * 2);
+    });
+    // A restarted poll keeps issuing reads; without the keep-alive the pill
+    // would be dead (no new status calls) and stuck on the cancel state.
+    expect(statusCalls).toBeGreaterThan(callsAfter);
+
+    vi.useRealTimers();
+  });
+
+  it('keeps the attempt alive when a user cancel is not confirmed and the follow-up status is transient', async () => {
+    // Regression (mirrors InlineModelSwitcher #46): `handleCancelLogin`
+    // calls `stopPolling()` up front, and its `canceled !== true` branch used
+    // to return early on a transient null (`if (!next) return`), leaving
+    // `loginPendingRef` active with no interval — a later signed-in was never
+    // observed and the pill stayed "Signing in…" forever. The attempt must
+    // stay alive (poll restarts) while it is still believed pending.
+    const attemptId = '55555555-5555-4555-8555-555555555555';
+    let statusMode: 'in-flight' | 'null' | 'signed-in' = 'in-flight';
+    let statusCalls = 0;
+    const fetchMock = vi.fn(async (input, init) => {
+      const url = typeof input === 'string' ? input : (input as URL).toString();
+      if (url.endsWith('/api/integrations/vela/status')) {
+        statusCalls += 1;
+        if (statusMode === 'null') {
+          return jsonResponse({ status: 503, body: { error: 'unavailable' } });
+        }
+        return jsonResponse({
+          body: {
+            loggedIn: statusMode === 'signed-in',
+            loginInFlight: statusMode === 'in-flight',
+            authAttemptId: attemptId,
+            profile: 'prod',
+            user: statusMode === 'signed-in' ? { id: 'u', email: 'a@b.c' } : null,
+            configPath: '/x',
+          },
+        });
+      }
+      if (
+        url.endsWith('/api/integrations/vela/login') &&
+        init?.method === 'POST'
+      ) {
+        return jsonResponse({
+          status: 202,
+          body: { pid: 4242, authAttemptId: attemptId },
+        });
+      }
+      if (
+        url.endsWith('/api/integrations/vela/login/cancel') &&
+        init?.method === 'POST'
+      ) {
+        return jsonResponse({ body: { canceled: false, pids: [] } });
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    renderPill({
+      skipInitialRefresh: true,
+      revealPendingCancelAction: true,
+      initialStatus: {
+        loggedIn: false,
+        loginInFlight: false,
+        profile: 'prod',
+        user: null,
+        configPath: '/x',
+      },
+    });
+
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByText('Signing in…')).toBeTruthy();
+
+    // The daemon does not confirm the cancel; the follow-up status read
+    // fails transiently. The attempt must stay alive (poll restarts).
+    statusMode = 'null';
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const callsAfter = statusCalls;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(AMR_LOGIN_POLL_INTERVAL_MS * 2);
+    });
+    expect(statusCalls).toBeGreaterThan(callsAfter);
+
+    vi.useRealTimers();
   });
 });
