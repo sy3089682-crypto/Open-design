@@ -353,6 +353,125 @@ describe('classifyRunFailure', () => {
     });
   });
 
+  // Refs #6143. The daemon's own generic empty-output fallback (server.ts) ends
+  // with "...then try re-authenticating the agent, checking quota, or switching
+  // models." `isHardQuotaText` used to carry a bare `quota` alternative, so the
+  // daemon read its own message back and concluded the user was out of quota.
+  //
+  // That is not cosmetic: run-retry-policy suppresses retries outright on
+  // `hard_quota`, which is why the reporter saw every third-party-API run fail
+  // permanently while the provider itself had quota left.
+  const EMPTY_OUTPUT_FALLBACK =
+    'Agent completed without producing any output. The model or provider may ' +
+    'have returned an empty response. Check the agent logs for upstream ' +
+    'errors, then try re-authenticating the agent, checking quota, or ' +
+    'switching models.';
+
+  it('does not read its own empty-output fallback as a hard quota', () => {
+    expect(classify('AGENT_EXECUTION_FAILED', EMPTY_OUTPUT_FALLBACK)).toMatchObject({
+      failure_category: 'empty_output',
+      failure_detail: 'empty_output',
+    });
+  });
+
+  it('does not let an unrelated fragment corroborate the fallback back into a hard quota', () => {
+    // `collectFailureText` joins up to 24 unrelated messages with '\n'. If the
+    // corroboration rule is applied to that joined string, any *other* fragment
+    // mentioning a plan or a payment vouches for the bare `quota` sitting in the
+    // empty-output fallback — and the run is suppressed from retrying again.
+    // Corroboration has to hold within a single collected fragment.
+    for (const unrelated of [
+      'Switched to the fallback plan for this workspace.',
+      'Your payment details were updated 3 days ago.',
+      'Restored session from the previous billing period snapshot.',
+    ]) {
+      expect(
+        classify('AGENT_EXECUTION_FAILED', EMPTY_OUTPUT_FALLBACK, [
+          errorEvent('AGENT_EXECUTION_FAILED', EMPTY_OUTPUT_FALLBACK),
+          errorEvent('AGENT_EXECUTION_FAILED', unrelated),
+        ]),
+        unrelated,
+      ).toMatchObject({
+        failure_category: 'empty_output',
+        failure_detail: 'empty_output',
+      });
+    }
+
+    // Same boundary for the exhaustion collocations: `\s+` matches the '\n' the
+    // fragments are joined with, so a message ending in `quota` must not pair up
+    // with the next message starting in `exceeded`.
+    expect(
+      classify('AGENT_EXECUTION_FAILED', EMPTY_OUTPUT_FALLBACK, [
+        errorEvent('AGENT_EXECUTION_FAILED', 'Reported usage against the quota'),
+        errorEvent('AGENT_EXECUTION_FAILED', 'exceeded the configured step budget'),
+      ]),
+    ).toMatchObject({
+      failure_category: 'empty_output',
+      failure_detail: 'empty_output',
+    });
+
+    // …while a fragment that corroborates *itself* still classifies, even when
+    // it arrives alongside the fallback.
+    expect(
+      classify('AGENT_EXECUTION_FAILED', EMPTY_OUTPUT_FALLBACK, [
+        errorEvent('AGENT_EXECUTION_FAILED', EMPTY_OUTPUT_FALLBACK),
+        errorEvent(
+          'AGENT_EXECUTION_FAILED',
+          'You exceeded your current quota, please check your plan and billing details.',
+        ),
+      ]),
+    ).toMatchObject({
+      failure_category: 'rate_limit',
+      failure_detail: 'hard_quota',
+      retryable: false,
+    });
+  });
+
+  it('still treats a real quota exhaustion as a hard quota', () => {
+    // The word `quota` alone must not be the trigger, but a corroborated quota
+    // message still has to classify — otherwise this fix trades one silent
+    // misclassification for another.
+    for (const text of [
+      'You exceeded your current quota, please check your plan and billing details.',
+      'Insufficient quota for the current billing period.',
+    ]) {
+      expect(classify('AGENT_EXECUTION_FAILED', text), text).toMatchObject({
+        failure_category: 'rate_limit',
+        failure_detail: 'hard_quota',
+        retryable: false,
+      });
+    }
+    // Explicit exhaustion collocations must survive the corroboration rule.
+    // `quota exhausted` is a real upstream payload in this repo
+    // (tests/byok-tools.test.ts: `status_msg: 'quota exhausted'`), and dropping
+    // it would turn a terminal quota failure into a retry candidate — the exact
+    // inverse of the bug this PR fixes.
+    for (const text of [
+      'quota exhausted',
+      'quota exceeded',
+      'Quota depleted for this account.',
+      'You have exceeded your monthly quota.',
+      'HTTP 429: out of quota',
+    ]) {
+      expect(classify('AGENT_EXECUTION_FAILED', text), text).toMatchObject({
+        failure_detail: 'hard_quota',
+        retryable: false,
+      });
+      // With RATE_LIMITED the stakes are higher: without the phrase match this
+      // becomes a retryable rate_limit_429 and the suppression contract breaks.
+      expect(classify('RATE_LIMITED', text), `RATE_LIMITED ${text}`).toMatchObject({
+        failure_detail: 'hard_quota',
+        retryable: false,
+      });
+    }
+    // The Chinese vela pre-charge text has its own, more specific detail and
+    // must keep it — it is routed before the quota branch.
+    expect(classify('AGENT_EXECUTION_FAILED', '用户额度不足')).toMatchObject({
+      failure_detail: 'amr_insufficient_balance',
+      retryable: false,
+    });
+  });
+
   it('maps upstream failures to retry guidance', () => {
     expect(classify('UPSTREAM_UNAVAILABLE', 'HTTP 503 upstream unavailable')).toMatchObject({
       failure_category: 'upstream_unavailable',
