@@ -29,6 +29,8 @@ export interface AgentResumeContext {
   isResuming: boolean;
   /** Hash of the stable instruction block last sent on this session, or null. */
   storedStablePromptHash: string | null;
+  /** Effective provider input size recorded on the session's last turn. */
+  storedInputTokens: number | null;
   /**
    * Per-section digests behind `storedStablePromptHash`, for naming which input
    * drifted when the hash no longer matches. Diagnostic only — never an input
@@ -37,6 +39,41 @@ export interface AgentResumeContext {
   storedStableSections: StableSectionHashes | null;
   /** Set when a stored session existed but was rejected; see the type. */
   invalidationReason: ResumeInvalidationReason | null;
+}
+
+function readStoredSessionInputTokens(
+  db: SqliteDb,
+  messageId: string | null | undefined,
+): number | null {
+  if (!messageId) return null;
+  const row = db
+    .prepare('SELECT events_json AS eventsJson FROM messages WHERE id = ?')
+    .get(messageId) as { eventsJson?: unknown } | undefined;
+  if (!row || typeof row.eventsJson !== 'string') return null;
+  let events: unknown;
+  try {
+    events = JSON.parse(row.eventsJson);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(events)) return null;
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (!event || typeof event !== 'object' || Array.isArray(event)) continue;
+    const usage = event as {
+      kind?: unknown;
+      inputTokens?: unknown;
+      inputTokensEffective?: unknown;
+    };
+    if (usage.kind !== 'usage') continue;
+    const effective = typeof usage.inputTokensEffective === 'number'
+      ? usage.inputTokensEffective
+      : usage.inputTokens;
+    if (typeof effective === 'number' && Number.isFinite(effective) && effective > 0) {
+      return Math.floor(effective);
+    }
+  }
+  return null;
 }
 
 export type CapturedAgentSessionResult = 'stored' | 'cleared' | 'skipped';
@@ -122,6 +159,9 @@ export function resolveAgentResumeContext(
     newSessionId: randomUUID(),
     isResuming: resumable,
     storedStablePromptHash: resumable ? (record?.stablePromptHash ?? null) : null,
+    storedInputTokens: resumable
+      ? readStoredSessionInputTokens(db, record?.lastMessageId)
+      : null,
     storedStableSections: resumable ? parseStableSections(record?.stablePromptSections) : null,
     invalidationReason,
   };

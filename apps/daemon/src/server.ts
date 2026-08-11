@@ -209,6 +209,7 @@ import {
   spawnEnvForAgent,
 } from './agents.js';
 import {
+  getKnownModelOption,
   getRememberedLiveModels,
   preferFreshLiveModels,
   rememberLiveModels,
@@ -216,6 +217,11 @@ import {
   resolveModelForAgent,
   resolveModelForServiceTier,
 } from './runtimes/models.js';
+import {
+  compactTranscriptForSessionRollover,
+  estimatePromptTokens,
+  evaluateModelContextBudget,
+} from './runtimes/model-context-budget.js';
 import { loadMmdRouteLaunchEnv } from './runtimes/mmd-routes.js';
 import { preflightCodexDefaultModel } from './runtimes/codex-model-preflight.js';
 import { preparePromptFileForAgent } from './runtimes/prompt-file.js';
@@ -9676,7 +9682,7 @@ export async function startServer({
             currentCwd: effectiveCwd,
             currentAssistantMessageId: run.assistantMessageId ?? null,
           })
-        : { storedSessionId: null as string | null, resumeSessionId: null as string | null, newSessionId: undefined as string | undefined, isResuming: false, storedStablePromptHash: null as string | null, storedStableSections: null as StableSectionHashes | null, invalidationReason: null };
+        : { storedSessionId: null as string | null, resumeSessionId: null as string | null, newSessionId: undefined as string | undefined, isResuming: false, storedStablePromptHash: null as string | null, storedInputTokens: null as number | null, storedStableSections: null as StableSectionHashes | null, invalidationReason: null };
     // A same-run post-tool recovery resumes the exact session id captured from
     // the interrupted attempt. The ordinary cross-turn cursor guard cannot
     // admit it yet because the current assistant placeholder is still in
@@ -9686,7 +9692,7 @@ export async function startServer({
       pendingNativeSessionContinue != null &&
       def.resumesSessionViaCli === true &&
       pendingNativeSessionContinue.sessionId.length > 0;
-    const agentResumeCtx = forceInternalResume
+    let agentResumeCtx = forceInternalResume
       ? {
           ...resolvedAgentResumeCtx,
           storedSessionId: pendingNativeSessionContinue.sessionId,
@@ -9706,16 +9712,8 @@ export async function startServer({
         nativeSessionRecovery: run.nativeSessionRecovery,
       });
     };
-    run.nativeSessionRecovery = initialNativeSessionRecoveryMetadata({
-      agent: def,
-      supportsSessionResume: agentSupportsSessionResume,
-      isResuming: agentResumeCtx.isResuming,
-      resumeSessionId: agentResumeCtx.resumeSessionId,
-      storedSessionId: agentResumeCtx.storedSessionId,
-      invalidationReason: agentResumeCtx.invalidationReason,
-    });
-    publishNativeSessionRecoveryMetadata();
-    const userRequestPrompt = composeChatUserRequestForAgent(
+    let rolloverCompaction: ReturnType<typeof compactTranscriptForSessionRollover> | null = null;
+    let userRequestPrompt = composeChatUserRequestForAgent(
       message,
       currentPrompt,
       // Only trim to the latest turn when we are actually resuming an
@@ -9747,7 +9745,7 @@ export async function startServer({
     // `runtimeToolPrompt` is part of the fingerprint and varies only when the
     // tool-token grant's presence flips between turns (rare cwd/projectId edge
     // cases); any such change correctly forces a full re-send that turn.
-    const includeStableInstructions = computeIncludeStable(
+    let includeStableInstructions = computeIncludeStable(
       agentResumeCtx.isResuming,
       agentResumeCtx.storedStablePromptHash,
       currentStableHash,
@@ -9761,20 +9759,30 @@ export async function startServer({
     });
     const currentStableSectionsJson = serializeStableSections(currentStableSections);
     const browserUsePromptGuard = renderBrowserUseUnavailablePrompt(run.browserUse ?? null);
-    const titleGenerationRequested =
-      titleGeneration &&
-      typeof titleGeneration === 'object' &&
-      titleGeneration.enabled === true &&
-      !agentResumeCtx.isResuming;
-    const titleGenerationPrompt = titleGenerationRequested
-      ? [
-          'Internal title task:',
-          'Before answering the user request, emit exactly one short title marker:',
-          '<od-title>Title Here</od-title>',
-          'Rules: 2-6 words, preserve the user request language, no quotes, no markdown, no punctuation unless necessary.',
-          'Do not mention this title task to the user. Continue with the normal answer after the title marker.',
-        ].join('\n')
-      : '';
+    const titleGenerationForResumeState = (isResuming: boolean) => {
+      const requested = Boolean(
+        titleGeneration &&
+        typeof titleGeneration === 'object' &&
+        titleGeneration.enabled === true &&
+        !isResuming,
+      );
+      return {
+        requested,
+        prompt: requested
+          ? [
+              'Internal title task:',
+              'Before answering the user request, emit exactly one short title marker:',
+              '<od-title>Title Here</od-title>',
+              'Rules: 2-6 words, preserve the user request language, no quotes, no markdown, no punctuation unless necessary.',
+              'Do not mention this title task to the user. Continue with the normal answer after the title marker.',
+            ].join('\n')
+          : '',
+      };
+    };
+    let {
+      requested: titleGenerationRequested,
+      prompt: titleGenerationPrompt,
+    } = titleGenerationForResumeState(agentResumeCtx.isResuming);
     // The connected-external-MCP directive reflects live OAuth token state,
     // which flips mid-conversation as Bearers expire/refresh. Keeping it out of
     // the cached stable prefix (daemonSystemPrompt) and re-sending it here in
@@ -9782,19 +9790,35 @@ export async function startServer({
     // across resumes (protecting the conversation-history cache) while still
     // giving the model the current MCP auth state on every turn.
     const mcpConnectedDirective = renderConnectedExternalMcpDirective(connectedExternalMcp);
-    const clientInstructionParts = includeStableInstructions
-      ? [researchCommandContract, runContextPrompt, mcpConnectedDirective, browserUsePromptGuard, titleGenerationPrompt, systemPrompt]
-      : [researchCommandContract, runContextPrompt, mcpConnectedDirective, browserUsePromptGuard, titleGenerationPrompt];
-    const clientInstructionPrompt = clientInstructionParts
-      .map((part) => (typeof part === 'string' ? part.trim() : ''))
-      .filter(Boolean)
-      .join('\n\n---\n\n');
-    const instructionPrompt = composeLiveInstructionPrompt({
-      daemonSystemPrompt: includeStableInstructions ? daemonSystemPrompt : '',
-      runtimeToolPrompt: includeStableInstructions ? runtimeToolPrompt : '',
-      clientSystemPrompt: clientInstructionPrompt,
-      finalPromptOverride: codexImagegenOverride,
-    });
+    const instructionsForResumeState = (
+      includeStable: boolean,
+      currentTitleGenerationPrompt: string,
+    ) => {
+      const clientInstructionPrompt = (
+        includeStable
+          ? [researchCommandContract, runContextPrompt, mcpConnectedDirective, browserUsePromptGuard, currentTitleGenerationPrompt, systemPrompt]
+          : [researchCommandContract, runContextPrompt, mcpConnectedDirective, browserUsePromptGuard, currentTitleGenerationPrompt]
+      )
+        .map((part) => (typeof part === 'string' ? part.trim() : ''))
+        .filter(Boolean)
+        .join('\n\n---\n\n');
+      return {
+        clientInstructionPrompt,
+        instructionPrompt: composeLiveInstructionPrompt({
+          daemonSystemPrompt: includeStable ? daemonSystemPrompt : '',
+          runtimeToolPrompt: includeStable ? runtimeToolPrompt : '',
+          clientSystemPrompt: clientInstructionPrompt,
+          finalPromptOverride: codexImagegenOverride,
+        }),
+      };
+    };
+    let {
+      clientInstructionPrompt,
+      instructionPrompt,
+    } = instructionsForResumeState(
+      includeStableInstructions,
+      titleGenerationPrompt,
+    );
     // Some models (notably claude-opus-4-7 with --include-partial-messages)
     // start their reply by echoing the top of the user message verbatim,
     // so the rendered chat shows a "# Instructions ..." block ahead of the
@@ -9821,9 +9845,12 @@ export async function startServer({
       safeImages,
       amrStagedImages,
     );
-    const composed = [
-      instructionPrompt
-        ? `# Instructions (read first)\n\n${formOverride}${instructionPrompt}${cwdHint}${linkedDirsHint}${ECHO_GUARD}\n\n---\n`
+    const composeTurnPrompt = (
+      currentInstructionPrompt: string,
+      currentUserRequestPrompt: string,
+    ) => [
+      currentInstructionPrompt
+        ? `# Instructions (read first)\n\n${formOverride}${currentInstructionPrompt}${cwdHint}${linkedDirsHint}${ECHO_GUARD}\n\n---\n`
         : cwdHint
           ? `# Instructions\n\n${formOverride}${cwdHint}${linkedDirsHint}${ECHO_GUARD}\n\n---\n`
           : linkedDirsHint
@@ -9831,11 +9858,91 @@ export async function startServer({
             : formOverride
               ? `# Instructions\n\n${formOverride}${ECHO_GUARD}\n\n---\n`
               : '',
-      `# User request\n\n${userRequestPrompt}${attachmentHint}${commentHint}`,
+      `# User request\n\n${currentUserRequestPrompt}${attachmentHint}${commentHint}`,
       promptImagePaths.length
         ? `\n\n${promptImagePaths.map((p) => `@${p}`).join(' ')}`
         : '',
     ].join('');
+    let composed = composeTurnPrompt(instructionPrompt, userRequestPrompt);
+    const sessionContextBudget = agentResumeCtx.isResuming
+      ? evaluateModelContextBudget({
+          prompt: composed,
+          modelId: safeModel,
+          metadata: getKnownModelOption(
+            def,
+            safeModel,
+            requestedLiveModelScope,
+          )?.metadata,
+          priorSessionInputTokens: agentResumeCtx.storedInputTokens,
+        })
+      : null;
+    if (sessionContextBudget?.action === 'rollover') {
+      agentResumeCtx = {
+        ...agentResumeCtx,
+        resumeSessionId: null,
+        isResuming: false,
+        storedStablePromptHash: null,
+        invalidationReason: 'context_budget',
+      };
+      includeStableInstructions = computeIncludeStable(
+        agentResumeCtx.isResuming,
+        agentResumeCtx.storedStablePromptHash,
+        currentStableHash,
+      );
+      run.promptCache = describeStablePromptCache({
+        isResuming: agentResumeCtx.isResuming,
+        storedStablePromptHash: agentResumeCtx.storedStablePromptHash,
+        currentStableHash,
+      });
+      ({
+        requested: titleGenerationRequested,
+        prompt: titleGenerationPrompt,
+      } = titleGenerationForResumeState(agentResumeCtx.isResuming));
+      ({
+        clientInstructionPrompt,
+        instructionPrompt,
+      } = instructionsForResumeState(
+        includeStableInstructions,
+        titleGenerationPrompt,
+      ));
+      // A fresh session must carry the stable instructions and all other
+      // per-turn framing again. Budget those fixed parts first, then give the
+      // transcript compactor only the headroom that remains. The empty-body
+      // composer inserts a small placeholder, making this deliberately
+      // conservative while preserving form-answer transition framing.
+      const rolloverFixedPromptTokens = estimatePromptTokens(
+        composeTurnPrompt(
+          instructionPrompt,
+          composeChatUserRequestForAgent('', currentPrompt, {
+            skipTranscript: false,
+          }),
+        ),
+      );
+      rolloverCompaction = sessionContextBudget.inputBudgetTokens
+        ? compactTranscriptForSessionRollover(
+            typeof message === 'string' ? message : String(message ?? ''),
+            Math.max(
+              1,
+              sessionContextBudget.inputBudgetTokens - rolloverFixedPromptTokens,
+            ),
+          )
+        : null;
+      userRequestPrompt = composeChatUserRequestForAgent(
+        rolloverCompaction?.prompt ?? message,
+        currentPrompt,
+        { skipTranscript: false },
+      );
+      composed = composeTurnPrompt(instructionPrompt, userRequestPrompt);
+    }
+    run.nativeSessionRecovery = initialNativeSessionRecoveryMetadata({
+      agent: def,
+      supportsSessionResume: agentSupportsSessionResume,
+      isResuming: agentResumeCtx.isResuming,
+      resumeSessionId: agentResumeCtx.resumeSessionId,
+      storedSessionId: agentResumeCtx.storedSessionId,
+      invalidationReason: agentResumeCtx.invalidationReason,
+    });
+    publishNativeSessionRecoveryMetadata();
     run.promptTelemetry = buildPromptStackTelemetry({
       composedPrompt: composed,
       sections: [
@@ -10723,6 +10830,62 @@ export async function startServer({
       // catalog can lag the live one, and a logged-in user picked a concrete
       // id; vela rejects a truly unsupported model at `session/set_model` with
       // a precise error, which beats a pre-emptive block on a flaky metadata read.
+    }
+
+    const launchContextBudget = evaluateModelContextBudget({
+      prompt: composed,
+      modelId: safeModel,
+      metadata: getKnownModelOption(
+        def,
+        safeModel,
+        requestedLiveModelScope,
+      )?.metadata,
+    });
+    const contextBudget =
+      !launchContextBudget.error && sessionContextBudget?.action === 'rollover'
+        ? {
+            ...launchContextBudget,
+            action: 'rollover' as const,
+            priorSessionInputTokens: sessionContextBudget.priorSessionInputTokens,
+            projectedInputTokens: sessionContextBudget.projectedInputTokens,
+            rolloverThresholdTokens: sessionContextBudget.rolloverThresholdTokens,
+            ...(rolloverCompaction
+              ? {
+                  compactedPromptTokens: rolloverCompaction.compactedTokens,
+                  omittedTranscriptMessageBlocks: rolloverCompaction.omittedMessageBlocks,
+                }
+              : {}),
+          }
+        : launchContextBudget;
+    run.contextBudget = contextBudget;
+    design.runs.emit(run, 'diagnostic', {
+      type: 'model_context_budget',
+      action: contextBudget.action,
+      source: contextBudget.source,
+      model_id: contextBudget.modelId,
+      estimated_prompt_tokens: contextBudget.estimatedPromptTokens,
+      context_window_tokens: contextBudget.contextWindowTokens,
+      reserved_output_tokens: contextBudget.reservedOutputTokens,
+      safety_margin_tokens: contextBudget.safetyMarginTokens,
+      input_budget_tokens: contextBudget.inputBudgetTokens,
+      context_budget_ratio: contextBudget.budgetRatio,
+      prior_session_input_tokens: contextBudget.priorSessionInputTokens,
+      projected_session_input_tokens: contextBudget.projectedInputTokens,
+      rollover_threshold_tokens: contextBudget.rolloverThresholdTokens,
+      compacted_prompt_tokens: contextBudget.compactedPromptTokens,
+      omitted_transcript_message_blocks: contextBudget.omittedTranscriptMessageBlocks,
+    });
+    if (contextBudget.error) {
+      design.runs.emit(
+        run,
+        'error',
+        createSseErrorPayload(
+          contextBudget.error.code,
+          contextBudget.error.message,
+          { retryable: false },
+        ),
+      );
+      return design.runs.finish(run, 'failed', 1, null);
     }
 
     // Plain-streaming adapters that own a "continue most recent
